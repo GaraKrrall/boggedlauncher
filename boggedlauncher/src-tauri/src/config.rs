@@ -9,7 +9,7 @@ use tokio::sync::broadcast;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_GITHUB_REPO: &str = "GaraKrrall/boggedlauncher";
-pub const USER_AGENT: &str = "BoggedStudios/BoggedLauncher/26.0.9";
+pub const USER_AGENT: &str = "BoggedStudios/BoggedLauncher/26.1.0";
 
 pub struct AppState {
     pub settings: Mutex<AppSettings>,

@@ -1,3 +1,34 @@
+# Bogged Launcher 26.1.0
+
+New Features
+
+    Redesigned the Wardrobe page with a dedicated 3D character preview stage, floating username tag, live skin search, Add skin button, and collapsible Saved skins and Capes sections.
+    Added full body 3D WebGL thumbnail previews for every saved skin card using a shared offscreen renderer.
+    Added the custom Minecraft font for the Wardrobe character nametag and account names inside the profile switcher menu.
+    Added hidden winter easter eggs including periodic automatic snow blizzards, a secret snow keyword blizzard trigger, a golden crowned snowman after smashing three snowmen quickly, and occasional shooting stars.
+
+Other Improvements
+
+    Persisted the main shell and left sidebar DOM across page updates so navigation and in page filtering no longer rebuild the sidebar or flicker icons.
+    Migrated the mod and pack metadata cache from localStorage to asynchronous IndexedDB with automatic LRU eviction and legacy storage migration.
+    Replaced Windows PowerShell folder and URL launching with native explorer and ShellExecute handlers, adding subfolder path traversal protection and strict URL scheme validation.
+    Paused background WebGL and winter canvas render loops automatically while the launcher window is hidden or minimized, and precomputed the snowbank ground curve for lower CPU usage.
+    Optimized batch mod and pack icon DOM updates using single pass lookup maps instead of repeated DOM queries.
+    Removed unused legacy frontend modules, unreachable overview subtab code, dead Rust functions, redundant comments, and all remaining Rust compiler warnings.
+    Standardized all remaining backend error messages to clear English across authentication, instances, loaders, modpacks, skins, and Mojang downloads.
+
+Bug Fixes
+
+    Fixed non fatal async command rejections and transient UI errors triggering full screen kernel panic overlays instead of clean error toasts.
+    Fixed PowerShell execution failures when opening instance folders, external links, or Minecraft Bedrock Edition on Windows.
+    Fixed inverted WebGL triangle winding that caused front faces of 3D character skins to be culled and appear hollow.
+    Fixed transparent holes appearing on the back of Classic character arms and legs, and corrected cape orientation and swing direction so capes no longer clip into the body.
+    Fixed the Wardrobe 3D viewer starting overly zoomed in and cropping skin hats and feet on cards.
+    Fixed Wardrobe control chips below the character being unclickable while remote skin or cape textures were loading.
+    Fixed the Apply skin button remaining visible even after the selected skin and variant were already applied.
+    Fixed legacy 64x32 skins failing to render left arms and legs by normalizing them to 64x64 before upload.
+    Fixed unsafe unwrap usage in offline login and guarded all previously unhandled frontend command invocations.
+
 # Bogged Launcher 26.0.9
 
 New Features
