@@ -681,7 +681,6 @@ export function bindSettingsEvents(ctx) {
   const maxRamCap = Math.max(4096, Math.min(32768, totalSysRam));
   const minRamCap = Math.min(8192, maxRamCap);
 
-  // Anlık tema önizlemesini uygula
   document.body.setAttribute("data-accent", draft.accentTheme === "indigo" ? "indigo" : "blue");
 
   const setSwitchUi = (id, on, disabled = null) => {
@@ -822,7 +821,6 @@ export function bindSettingsEvents(ctx) {
     onRedraw();
   };
 
-  // Arama
   const searchEl = document.getElementById("set-search");
   if (searchEl) {
     searchEl.addEventListener("input", (e) => {
@@ -838,7 +836,6 @@ export function bindSettingsEvents(ctx) {
     searchEl?.focus();
   });
 
-  // Kategori atlama & scroll-spy
   const scrollRoot = document.getElementById("content-scroll");
   const setActiveNav = (id) => {
     activeSection = id;
@@ -874,7 +871,6 @@ export function bindSettingsEvents(ctx) {
     cleanupFns.push(() => scrollRoot.removeEventListener("scroll", onScroll));
   }
 
-  // Ctrl+S / Cmd+S kısayolu
   const onKeydown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -886,12 +882,10 @@ export function bindSettingsEvents(ctx) {
   window.addEventListener("keydown", onKeydown);
   cleanupFns.push(() => window.removeEventListener("keydown", onKeydown));
 
-  // Kaydet & Geri Al
   document.getElementById("btn-save-settings")?.addEventListener("click", doSave);
   document.getElementById("btn-save-settings-bar")?.addEventListener("click", doSave);
   document.getElementById("btn-set-discard")?.addEventListener("click", doDiscard);
 
-  // Genel & Görünüm
   document.getElementById("set-lang")?.addEventListener("change", (e) => {
     draft.language = e.target.value;
     document.getElementById("set-lang-hint")?.classList.toggle("hidden", draft.language === baseline.language);
@@ -915,7 +909,6 @@ export function bindSettingsEvents(ctx) {
     refreshDirtyAndValidation();
   });
 
-  // Java
   document.getElementById("set-auto-java")?.addEventListener("click", () => {
     draft.autoJava = !draft.autoJava;
     setSwitchUi("set-auto-java", draft.autoJava);
@@ -952,7 +945,6 @@ export function bindSettingsEvents(ctx) {
     refreshDirtyAndValidation();
   });
 
-  // RAM
   document.getElementById("set-max-ram")?.addEventListener("input", (e) => {
     draft.maxRamMb = Number(e.target.value);
     refreshMemoryUi();
@@ -977,7 +969,6 @@ export function bindSettingsEvents(ctx) {
     });
   });
 
-  // JVM
   const jvmEl = document.getElementById("set-jvm");
   const refreshJvmUi = () => {
     const trimmed = String(draft.jvmArgs || "").trim();
@@ -1004,7 +995,6 @@ export function bindSettingsEvents(ctx) {
     });
   });
 
-  // Ekran & Çözünürlük
   const refreshResPresets = () => {
     const cur = `${Number(draft.windowWidth)}x${Number(draft.windowHeight)}`;
     document.querySelectorAll("[data-res-preset]").forEach((btn) => {
@@ -1043,7 +1033,6 @@ export function bindSettingsEvents(ctx) {
     });
   });
 
-  // Depolama & İndirmeler
   const instDirEl = document.getElementById("set-inst-dir");
   instDirEl?.addEventListener("input", (e) => {
     draft.instancesDir = e.target.value;
@@ -1077,7 +1066,6 @@ export function bindSettingsEvents(ctx) {
     refreshDirtyAndValidation();
   });
 
-  // Senkronizasyon
   const refreshSyncUi = () => {
     const on = Boolean(draft.globalSyncEnabled);
     setSwitchUi("set-sync-global", on);
@@ -1115,7 +1103,6 @@ export function bindSettingsEvents(ctx) {
     });
   }
 
-  // Hesaplar
   const msEl = document.getElementById("set-ms-client");
   const refreshMsStatus = () => {
     const has = Boolean(String(draft.msClientId || "").trim());
@@ -1138,7 +1125,6 @@ export function bindSettingsEvents(ctx) {
     refreshDirtyAndValidation();
   });
 
-  // Güncellemeler & Hakkında
   document.getElementById("set-auto-upd")?.addEventListener("click", () => {
     draft.autoCheckUpdates = !draft.autoCheckUpdates;
     setSwitchUi("set-auto-upd", draft.autoCheckUpdates);

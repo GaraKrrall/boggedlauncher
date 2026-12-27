@@ -9,7 +9,6 @@ export function createDefaultSkinDataUrl() {
     ctx.fillRect(x, y, w, h);
   };
 
-  // Head
   fill(8, 0, 8, 8, "#3e2a1f");
   fill(16, 0, 8, 8, "#b78865");
   fill(0, 8, 8, 8, "#c59674");
@@ -30,18 +29,15 @@ export function createDefaultSkinDataUrl() {
   fill(10, 15, 1, 1, "#6f4431");
   fill(13, 15, 1, 1, "#6f4431");
 
-  // Torso
   fill(16, 16, 24, 16, "#16a6a8");
   fill(20, 20, 8, 12, "#19b5b8");
   fill(22, 20, 4, 1, "#c99a78");
 
-  // Arms
   fill(40, 16, 16, 16, "#c99a78");
   fill(40, 16, 16, 8, "#16a6a8");
   fill(32, 48, 16, 16, "#c99a78");
   fill(32, 48, 16, 8, "#16a6a8");
 
-  // Legs
   fill(0, 16, 16, 16, "#3a3899");
   fill(0, 29, 16, 3, "#585858");
   fill(16, 48, 16, 16, "#3a3899");
@@ -191,13 +187,11 @@ function mat4RotY(a) {
   return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]);
 }
 
-// Builds a box with strict counter-clockwise (CCW) outward face winding and exact Minecraft UV layout.
 function buildBoxGeometry(w, h, d, u, v, tw, th, inflate = 0) {
   const x0 = -w / 2 - inflate, x1 = w / 2 + inflate;
   const y0 = -h / 2 - inflate, y1 = h / 2 + inflate;
   const z0 = -d / 2 - inflate, z1 = d / 2 + inflate;
   const eps = 0.0005;
-  // Returns [TL, BL, BR, TR] matching CCW quad vertex order.
   const uvQuad = (px, py, pw, ph) => [
     [(px + eps) / tw, (py + eps) / th],
     [(px + eps) / tw, (py + ph - eps) / th],
@@ -205,21 +199,14 @@ function buildBoxGeometry(w, h, d, u, v, tw, th, inflate = 0) {
     [(px + pw - eps) / tw, (py + eps) / th]
   ];
   const botRaw = uvQuad(u + d + w, v, w, d);
-  // Flip V on bottom face so front edge aligns with +Z.
   const botT = [botRaw[1], botRaw[0], botRaw[3], botRaw[2]];
 
   const faces = [
-    // Front (+Z)
     { n: [0, 0, 1],  p: [[x0, y1, z1], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1]], t: uvQuad(u + d, v + d, w, h) },
-    // Back (-Z)
     { n: [0, 0, -1], p: [[x1, y1, z0], [x1, y0, z0], [x0, y0, z0], [x0, y1, z0]], t: uvQuad(u + d + w + d, v + d, w, h) },
-    // Left (+X)
     { n: [1, 0, 0],  p: [[x1, y1, z1], [x1, y0, z1], [x1, y0, z0], [x1, y1, z0]], t: uvQuad(u + d + w, v + d, d, h) },
-    // Right (-X)
     { n: [-1, 0, 0], p: [[x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1]], t: uvQuad(u, v + d, d, h) },
-    // Top (+Y)
     { n: [0, 1, 0],  p: [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]], t: uvQuad(u + d, v, w, d) },
-    // Bottom (-Y)
     { n: [0, -1, 0], p: [[x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1]], t: botT }
   ];
 
@@ -531,7 +518,6 @@ export class SkinViewer3D {
     const rLegM = mat4Mul(mat4Translate(-2, -4, 0), mat4Mul(mat4RotX(-swing * 0.85), mat4Translate(0, -6, 0)));
     const lLegM = mat4Mul(mat4Translate(2, -4, 0), mat4Mul(mat4RotX(swing * 0.85), mat4Translate(0, -6, 0)));
 
-    // Pass 1: Solid inner body parts (CCW front faces, opaque - never discard inner pixels).
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
     gl.frontFace(gl.CCW);
@@ -558,7 +544,6 @@ export class SkinViewer3D {
       this.drawPart(this.meshes.cape, capeM, this.capeTex);
     }
 
-    // Pass 2: Outer overlay layers (double-sided so inner faces of hats/sleeves show properly).
     if (this.outer) {
       gl.disable(gl.CULL_FACE);
       gl.uniform1f(this.uOpaque, 0.0);
@@ -576,12 +561,23 @@ export class SkinViewer3D {
     let last = performance.now();
     const tick = (now) => {
       if (this.disposed) return;
+      if (document.hidden) {
+        this.raf = 0;
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
       this.time += dt;
       last = now;
       this.render();
       this.raf = requestAnimationFrame(tick);
     };
+    this.onVisibilityChange = () => {
+      if (!document.hidden && !this.disposed && !this.raf) {
+        last = performance.now();
+        this.raf = requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
     this.raf = requestAnimationFrame(tick);
   }
 
@@ -599,6 +595,7 @@ export class SkinViewer3D {
     if (this.onWheel) this.canvas.removeEventListener("wheel", this.onWheel);
     if (this.onDblClick) this.canvas.removeEventListener("dblclick", this.onDblClick);
     if (this.onContextLost) this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
+    if (this.onVisibilityChange) document.removeEventListener("visibilitychange", this.onVisibilityChange);
 
     const gl = this.gl;
     if (gl) {

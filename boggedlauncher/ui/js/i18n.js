@@ -1,6 +1,5 @@
 const DICT = {
   tr: {
-    // Nav & Shell
     navHome: "Ana Sayfa",
     navDiscover: "Keşfet",
     navMods: "Modlar",
@@ -19,7 +18,6 @@ const DICT = {
     winMax: "Büyüt",
     winClose: "Kapat",
 
-    // Status & Common
     play: "Oyna",
     stop: "Durdur",
     stopping: "Durduruluyor...",
@@ -63,7 +61,6 @@ const DICT = {
     playTimeM: "{m} dk",
     playTimeHm: "{h} sa {m} dk",
 
-    // Login & Accounts
     signInTitle: "Oynamak için giriş yap",
     signInSub: "Microsoft hesabınızla orijinal oturum açabilir veya çevrimdışı modda hemen başlayabilirsiniz.",
     signInMs: "Microsoft ile Giriş Yap",
@@ -84,7 +81,6 @@ const DICT = {
     refreshToken: "Oturumu Yenile",
     signOut: "Hesabı Kaldır",
 
-    // Updates
     checkUpdate: "Güncelleme Kontrol Et",
     updateReady: "Yeni sürüm hazır",
     upToDate: "Launcher güncel",
@@ -94,7 +90,6 @@ const DICT = {
     upToDateToast: "Bogged Launcher güncel.",
     newVersionToast: "Yeni sürüm mevcut: v{ver}",
 
-    // Home & Subtabs
     overview: "Genel Bakış",
     mods: "Modlar",
     worlds: "Dünyalar",
@@ -151,7 +146,6 @@ const DICT = {
     syncedAllToast: "Tüm örneklerde toplam {n} anahtar eşitlendi.",
     logsCopiedToast: "Konsol kayıtları kopyalandı.",
 
-    // Modrinth
     modsPageTitle: "Modrinth Mod Mağazası",
     modsPageSub: "Gerekli bağımlılıklarla birlikte doğrudan seçili örneğe indirilir.",
     packsPageTitle: "Mod Paketleri",
@@ -340,7 +334,6 @@ const DICT = {
     updateDownloadedToast: "Güncelleme v{ver} indirildi. Yeniden başlatarak veya launcher'ı kapatarak uygulayabilirsin.",
     settingsUnsavedLeaveWarn: "Ayarlardan çıkmadan önce değişiklikleri kaydedin veya geri alın.",
 
-    // Wardrobe
     wardrobeSubMs: "Canlı 3D karakter önizlemesi, skin kütüphanesi ve pelerin yönetimi (Mojang sunucularına yüklenir).",
     wardrobeSubOffline: "Canlı 3D karakter önizlemesi, skin kütüphanesi ve pelerin yönetimi (çevrimdışı yerel depolama).",
     skinSelectorTitle: "Skin Seçici",
@@ -376,7 +369,6 @@ const DICT = {
     capeActivatedToast: "Pelerin aktif edildi.",
     capeHiddenToast: "Pelerin gizlendi.",
 
-    // Versions
     versionsSub: "Mojang sürüm manifesti ve yönetilen Java çalışma zamanları.",
     javaRuntimes: "Java Çalışma Zamanları",
     installedBadge: "Kurulu",
@@ -388,7 +380,6 @@ const DICT = {
     createInstanceFromVer: "Örnek Oluştur",
     javaInstalledToast: "Java kuruldu.",
 
-    // Modals
     createInstance: "Örnek Oluştur",
     instanceNameLabel: "Örnek Adı",
     vanillaSub: "Mojang resmi sürümü",
@@ -442,7 +433,6 @@ const DICT = {
     deleteWorldTitle: "Dünyayı Sil",
     deleteWorldBtn: "Dünyayı Sil",
 
-    // Settings Page
     saveSettings: "Ayarları Kaydet",
     settingsSaved: "Ayarlar kaydedildi.",
     settingsSubtitle: "Sistem belleği: {total} · Önerilen: {rec}",
@@ -571,7 +561,6 @@ const DICT = {
     setDiagCopied: "Sistem tanı bilgisi panoya kopyalandı."
   },
   en: {
-    // Nav & Shell
     navHome: "Home",
     navDiscover: "Discover",
     navMods: "Mods",
@@ -590,7 +579,6 @@ const DICT = {
     winMax: "Maximize",
     winClose: "Close",
 
-    // Status & Common
     play: "Play",
     stop: "Stop",
     stopping: "Stopping...",
@@ -634,7 +622,6 @@ const DICT = {
     playTimeM: "{m} min",
     playTimeHm: "{h}h {m}m",
 
-    // Login & Accounts
     signInTitle: "Sign in to play",
     signInSub: "Sign in with a Microsoft account owning Minecraft: Java Edition or continue in offline mode.",
     signInMs: "Sign in with Microsoft",
@@ -655,7 +642,6 @@ const DICT = {
     refreshToken: "Refresh session",
     signOut: "Remove account",
 
-    // Updates
     checkUpdate: "Check updates",
     updateReady: "Update available",
     upToDate: "Up to date",
@@ -665,7 +651,6 @@ const DICT = {
     upToDateToast: "Bogged Launcher is up to date.",
     newVersionToast: "New version available: v{ver}",
 
-    // Home & Subtabs
     overview: "Overview",
     mods: "Mods",
     worlds: "Worlds",
@@ -722,7 +707,6 @@ const DICT = {
     syncedAllToast: "Synced {n} keys across all instances.",
     logsCopiedToast: "Console logs copied.",
 
-    // Modrinth
     modsPageTitle: "Modrinth Mod Browser",
     modsPageSub: "Downloads directly into the selected instance along with required dependencies.",
     packsPageTitle: "Modpacks",
@@ -911,7 +895,6 @@ const DICT = {
     updateDownloadedToast: "Update v{ver} downloaded. Restart or close the launcher to apply it.",
     settingsUnsavedLeaveWarn: "Save or discard your changes before leaving Settings.",
 
-    // Wardrobe
     wardrobeSubMs: "Live 3D character preview, skin library, and cape manager (uploads to Mojang servers).",
     wardrobeSubOffline: "Live 3D character preview, skin library, and cape manager (stored locally offline).",
     skinSelectorTitle: "Skin selector",
@@ -947,7 +930,6 @@ const DICT = {
     capeActivatedToast: "Cape equipped.",
     capeHiddenToast: "Cape hidden.",
 
-    // Versions
     versionsSub: "Mojang version manifest and managed Java runtimes.",
     javaRuntimes: "Java runtimes",
     installedBadge: "Installed",
@@ -959,7 +941,6 @@ const DICT = {
     createInstanceFromVer: "Create instance",
     javaInstalledToast: "Java installed.",
 
-    // Modals
     createInstance: "Create instance",
     instanceNameLabel: "Instance name",
     vanillaSub: "Official Mojang release",
@@ -1013,7 +994,6 @@ const DICT = {
     deleteWorldTitle: "Delete World",
     deleteWorldBtn: "Delete world",
 
-    // Settings Page
     saveSettings: "Save settings",
     settingsSaved: "Settings saved.",
     settingsSubtitle: "System memory: {total} · Recommended: {rec}",

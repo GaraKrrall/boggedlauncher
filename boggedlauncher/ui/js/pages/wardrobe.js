@@ -353,7 +353,6 @@ export function bindWardrobeEvents() {
     });
   }
 
-  // Bind ALL interactive controls synchronously so nothing blocks on remote fetches.
   hydrateWardrobeThumbnails();
   bindWardrobeSectionEvents();
 
@@ -447,7 +446,6 @@ export function bindWardrobeEvents() {
     }
   });
 
-  // Load initial skin & cape asynchronously without blocking UI interactions.
   const viewer = state.skinViewer;
   if (viewer) {
     (async () => {

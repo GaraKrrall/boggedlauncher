@@ -4,7 +4,7 @@ const STORE_NAME = "kv";
 const META_KEY = "mod_meta_v2";
 const LEGACY_LS_KEY = "bogged_mod_meta_v1";
 const MAX_ENTRIES = 4000;
-const MISS_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const MISS_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 
 let dbPromise = null;
 let flushTimer = null;
@@ -76,7 +76,6 @@ function pruneCacheInPlace(cache) {
   }
   const remaining = Object.keys(cache);
   if (remaining.length <= MAX_ENTRIES) return;
-  // Evict oldest misses first, then oldest metadata entries (LRU).
   remaining.sort((a, b) => {
     const am = cache[a]?.miss ? 0 : 1;
     const bm = cache[b]?.miss ? 0 : 1;
@@ -112,7 +111,6 @@ export async function loadModMetaCache(targetCache) {
     pruneCacheInPlace(targetCache);
     return;
   }
-  // One-time migration from legacy localStorage key to IndexedDB.
   try {
     const raw = localStorage.getItem(LEGACY_LS_KEY);
     if (raw) {

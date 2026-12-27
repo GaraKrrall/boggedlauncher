@@ -345,6 +345,22 @@ export async function fetchInstalledModIcons() {
 
     const projGroups = await batchFetchModrinthProjects(projectIds);
     if (mySeq !== modIconFetchSeq || activeInstance()?.id !== instId) return;
+
+    const iconByPid = new Map();
+    const titleByPid = new Map();
+    document.querySelectorAll("[data-mod-icon]").forEach((el) => {
+      const k = el.dataset.modIcon;
+      if (!k) return;
+      if (!iconByPid.has(k)) iconByPid.set(k, []);
+      iconByPid.get(k).push(el);
+    });
+    document.querySelectorAll("[data-mod-title]").forEach((el) => {
+      const k = el.dataset.modTitle;
+      if (!k) return;
+      if (!titleByPid.has(k)) titleByPid.set(k, []);
+      titleByPid.get(k).push(el);
+    });
+
     for (const items of projGroups) {
       if (!Array.isArray(items)) continue;
       for (const proj of items) {
@@ -354,46 +370,50 @@ export async function fetchInstalledModIcons() {
           iconUrl: proj.icon_url || "",
           title: proj.title || ""
         };
-        if (proj.icon_url) {
-          document.querySelectorAll(`[data-mod-icon="${CSS.escape(proj.id)}"]`).forEach((el) => {
-            el.innerHTML = `<img src="${esc(proj.icon_url)}" alt="" loading="lazy">`;
-          });
+        if (proj.icon_url && iconByPid.has(proj.id)) {
+          const imgHtml = `<img src="${esc(proj.icon_url)}" alt="" loading="lazy">`;
+          for (const el of iconByPid.get(proj.id)) el.innerHTML = imgHtml;
         }
-        if (proj.title) {
-          document.querySelectorAll(`[data-mod-title="${CSS.escape(proj.id)}"]`).forEach((el) => {
+        if (proj.title && titleByPid.has(proj.id)) {
+          for (const el of titleByPid.get(proj.id)) {
             if (el.textContent === proj.id) el.textContent = proj.title;
-          });
+          }
         }
       }
     }
 
     if (mySeq !== modIconFetchSeq || activeInstance()?.id !== instId) return;
-    for (const [fname, pid] of Object.entries(fileToPid)) {
-      const meta = state.modMetaCache[pid];
-      if (!meta) continue;
-      state.modMetaCache[`${instId}:${fname}`] = meta;
-      if (meta.iconUrl) {
-        document.querySelectorAll(`[data-mod-file="${CSS.escape(fname)}"]`).forEach((el) => {
-          el.innerHTML = `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`;
-        });
+    const fileEntries = Object.entries(fileToPid);
+    if (fileEntries.length > 0) {
+      const iconByFile = new Map();
+      const titleByFile = new Map();
+      const subByFile = new Map();
+      const rowByFile = new Map();
+      document.querySelectorAll("[data-mod-file]").forEach((el) => iconByFile.set(el.dataset.modFile, el));
+      document.querySelectorAll("[data-mod-file-title]").forEach((el) => titleByFile.set(el.dataset.modFileTitle, el));
+      document.querySelectorAll("[data-mod-file-sub]").forEach((el) => subByFile.set(el.dataset.modFileSub, el));
+      document.querySelectorAll("[data-open-mod-file]").forEach((el) => rowByFile.set(el.dataset.openModFile, el));
+
+      for (const [fname, pid] of fileEntries) {
+        const meta = state.modMetaCache[pid];
+        if (!meta) continue;
+        state.modMetaCache[`${instId}:${fname}`] = meta;
+        const iconEl = iconByFile.get(fname);
+        if (meta.iconUrl && iconEl) iconEl.innerHTML = `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`;
+        const titleEl = titleByFile.get(fname);
+        if (meta.title && titleEl) titleEl.textContent = meta.title;
+        const subEl = subByFile.get(fname);
+        if (subEl) subEl.textContent = "Modrinth";
+        const rowEl = rowByFile.get(fname);
+        if (rowEl) {
+          rowEl.dataset.openModPid = pid;
+          if (meta.title) rowEl.dataset.openModName = meta.title;
+          rowEl.classList.add("is-clickable");
+        }
       }
-      if (meta.title) {
-        document.querySelectorAll(`[data-mod-file-title="${CSS.escape(fname)}"]`).forEach((el) => {
-          el.textContent = meta.title;
-        });
-      }
-      document.querySelectorAll(`[data-mod-file-sub="${CSS.escape(fname)}"]`).forEach((el) => {
-        el.textContent = "Modrinth";
-      });
-      document.querySelectorAll(`[data-open-mod-file="${CSS.escape(fname)}"]`).forEach((el) => {
-        el.dataset.openModPid = pid;
-        if (meta.title) el.dataset.openModName = meta.title;
-        el.classList.add("is-clickable");
-      });
     }
     saveModMetaCache();
   } catch {
-    // ignore network errors silently
   }
 }
 
@@ -475,31 +495,36 @@ export async function fetchInstalledPackIcons() {
     }
 
     if (mySeq !== packIconFetchSeq || activeInstance()?.id !== instId) return;
-    for (const [packKey, pid] of Object.entries(keyToPid)) {
-      const meta = state.modMetaCache[pid];
-      if (!meta) continue;
-      state.modMetaCache[`${instId}:pack:${packKey}`] = meta;
-      if (meta.iconUrl) {
-        document.querySelectorAll(`[data-pack-icon="${CSS.escape(packKey)}"]`).forEach((el) => {
-          el.innerHTML = `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`;
-        });
+    const packEntries = Object.entries(keyToPid);
+    if (packEntries.length > 0) {
+      const iconByKey = new Map();
+      const titleByKey = new Map();
+      const subByKey = new Map();
+      const rowByKey = new Map();
+      document.querySelectorAll("[data-pack-icon]").forEach((el) => iconByKey.set(el.dataset.packIcon, el));
+      document.querySelectorAll("[data-pack-title]").forEach((el) => titleByKey.set(el.dataset.packTitle, el));
+      document.querySelectorAll("[data-pack-sub]").forEach((el) => subByKey.set(el.dataset.packSub, el));
+      document.querySelectorAll("[data-open-pack-key]").forEach((el) => rowByKey.set(el.dataset.openPackKey, el));
+
+      for (const [packKey, pid] of packEntries) {
+        const meta = state.modMetaCache[pid];
+        if (!meta) continue;
+        state.modMetaCache[`${instId}:pack:${packKey}`] = meta;
+        const iconEl = iconByKey.get(packKey);
+        if (meta.iconUrl && iconEl) iconEl.innerHTML = `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`;
+        const titleEl = titleByKey.get(packKey);
+        if (meta.title && titleEl) titleEl.textContent = meta.title;
+        const subEl = subByKey.get(packKey);
+        if (subEl) subEl.textContent = "Modrinth";
+        const rowEl = rowByKey.get(packKey);
+        if (rowEl) {
+          rowEl.dataset.openPackPid = pid;
+          if (meta.title) rowEl.dataset.openPackName = meta.title;
+          rowEl.classList.add("is-clickable");
+        }
       }
-      if (meta.title) {
-        document.querySelectorAll(`[data-pack-title="${CSS.escape(packKey)}"]`).forEach((el) => {
-          el.textContent = meta.title;
-        });
-      }
-      document.querySelectorAll(`[data-pack-sub="${CSS.escape(packKey)}"]`).forEach((el) => {
-        el.textContent = "Modrinth";
-      });
-      document.querySelectorAll(`[data-open-pack-key="${CSS.escape(packKey)}"]`).forEach((el) => {
-        el.dataset.openPackPid = pid;
-        if (meta.title) el.dataset.openPackName = meta.title;
-        el.classList.add("is-clickable");
-      });
     }
     saveModMetaCache();
   } catch {
-    // ignore network errors silently
   }
 }

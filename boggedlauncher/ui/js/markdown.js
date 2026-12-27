@@ -36,19 +36,16 @@ function renderInline(raw) {
     stash(`<code class="md-code">${escapeHtml(code)}</code>`)
   );
 
-  // Linked image badge: [![alt](img)](href)
   s = s.replace(/\[!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)\]\((https?:\/\/[^\s)]+)\)/g, (full, alt, imgUrl, href) => {
     if (!isSafeUrl(imgUrl) || !isSafeUrl(href)) return full;
     return stash(`<a href="#" class="md-link" data-ext-url="${href}"><img src="${imgUrl}" alt="${escapeHtml(alt)}" loading="lazy" style="max-height:42px;vertical-align:middle;margin:2px;"></a>`);
   });
 
-  // Standalone markdown image: ![alt](img)
   s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (full, alt, imgUrl) => {
     if (!isSafeUrl(imgUrl)) return full;
     return stash(`<img src="${imgUrl}" alt="${escapeHtml(alt)}" loading="lazy" style="max-width:100%;border-radius:8px;">`);
   });
 
-  // Safe inline HTML <img>
   s = s.replace(/<img\s+[^>]*src=["'](https?:\/\/[^"']+)["'][^>]*\/?>/gi, (full, imgUrl) => {
     if (!isSafeUrl(imgUrl)) return "";
     const altMatch = full.match(/alt=["']([^"']*)["']/i);
@@ -56,14 +53,12 @@ function renderInline(raw) {
     return stash(`<img src="${imgUrl}" alt="${alt}" loading="lazy" style="max-width:100%;border-radius:8px;vertical-align:middle;">`);
   });
 
-  // Safe inline HTML <a href="...">...</a>
   s = s.replace(/<a\s+[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (full, href, inner) => {
     if (!isSafeUrl(href)) return inner;
     const cleaned = inner.replace(/<[^>]+>/g, (t) => t.startsWith("\u0000") ? t : "");
     return stash(`<a href="#" class="md-link" data-ext-url="${href}" title="${href}">${cleaned}</a>`);
   });
 
-  // Safe inline HTML <br>, <b>, <strong>, <i>, <em>, <code>
   s = s.replace(/<br\s*\/?>/gi, () => stash("<br>"));
   s = s.replace(/<(?:b|strong)(?:\s[^>]*)?>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner) => stash(`<strong>${inner}</strong>`));
   s = s.replace(/<(?:i|em)(?:\s[^>]*)?>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner) => stash(`<em>${inner}</em>`));

@@ -79,7 +79,6 @@ export const state = {
   wardrobeFilter: { query: "", collapsed: { saved: false, defaults: false, capes: false } }
 };
 
-// Shared action hooks registered by app.js to avoid circular imports between modules.
 export const appActions = {
   render: () => {},
   refreshBootstrap: async () => {},

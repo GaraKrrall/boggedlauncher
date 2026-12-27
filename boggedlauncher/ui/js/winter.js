@@ -1,4 +1,3 @@
-// Persistent Winter Overlay — Snow, Growing Snowbank, Gara (3-ball builder) & Click-to-Smash Snowmen
 (function initWinterShow() {
   if (document.getElementById("winter-canvas")) return;
 
@@ -16,6 +15,7 @@
   let W = window.innerWidth;
   let H = 148;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let baseGroundLut = new Float32Array(0);
 
   function resize() {
     W = window.innerWidth;
@@ -26,31 +26,36 @@
     canvas.style.width = `${W}px`;
     canvas.style.height = `${H}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const len = Math.max(1, Math.ceil(W) + 2);
+    baseGroundLut = new Float32Array(len);
+    const base = H - 10;
+    for (let x = 0; x < len; x++) {
+      baseGroundLut[x] =
+        base +
+        Math.sin(x * 0.0085) * 4.2 +
+        Math.cos(x * 0.021 + 1.1) * 2.2 +
+        Math.sin(x * 0.004) * 2.8;
+    }
   }
   resize();
   window.addEventListener("resize", resize);
 
-  // Accumulated snow mounds from smashed snowmen
-  const mounds = []; // { x, h, w }
+  const mounds = [];
 
-  // Snowbank surface height at x
   function groundY(x) {
-    const base = H - 10;
-    const wave =
-      Math.sin(x * 0.0085) * 4.2 +
-      Math.cos(x * 0.021 + 1.1) * 2.2 +
-      Math.sin(x * 0.004) * 2.8;
+    const xi = Math.max(0, Math.min(baseGroundLut.length - 1, Math.round(x)));
+    const base = baseGroundLut[xi] || (H - 10);
     let pile = 0;
-    for (const m of mounds) {
+    for (let i = 0; i < mounds.length; i++) {
+      const m = mounds[i];
       const dx = (x - m.x) / m.w;
-      if (Math.abs(dx) < 2.2) {
+      if (dx > -2.2 && dx < 2.2) {
         pile += m.h * Math.exp(-dx * dx * 1.6);
       }
     }
-    return base + wave - Math.min(46, pile);
+    return base - Math.min(46, pile);
   }
 
-  // Gentle falling snow particles
   const flakes = [];
   for (let i = 0; i < 58; i++) {
     flakes.push({
@@ -64,7 +69,6 @@
     });
   }
 
-  // Puff, debris & sparkle particles
   const puffs = [];
   function spawnPuff(x, y, count = 6, speed = 32, sizeBoost = 0) {
     for (let i = 0; i < count; i++) {
@@ -84,7 +88,6 @@
 
   const debris = [];
   function spawnSmashDebris(x, gy, scarfColor) {
-    // Snow chunks flying outward
     for (let i = 0; i < 22; i++) {
       const ang = -Math.PI * (0.1 + Math.random() * 0.8);
       const sp = 55 + Math.random() * 110;
@@ -119,84 +122,50 @@
   const snowmen = [];
   const SCARF_COLORS = ["#1bd96a", "#e5484d", "#3b82f6", "#f59e0b", "#a855f7"];
 
-  // Micro winter easter eggs state
-  const hearts = [];
   let blizzardTimer = 0;
-  let auroraTimer = 0;
+  let nextBlizzardIn = 65 + Math.random() * 45;
   let nextGoldenSnowman = false;
   let smashStreak = [];
-  let logoClicks = [];
   let secretBuf = "";
   let shootingStar = null;
   let nextStarIn = 35 + Math.random() * 30;
 
-  function spawnHearts(x, y, count = 5) {
-    for (let i = 0; i < count; i++) {
-      hearts.push({
-        x: x + (Math.random() - 0.5) * 26,
-        y: y - 16 - Math.random() * 14,
-        vx: (Math.random() - 0.5) * 24,
-        vy: -24 - Math.random() * 22,
-        size: 3.2 + Math.random() * 2,
-        life: 0,
-        maxLife: 0.9 + Math.random() * 0.45
-      });
+  function triggerBlizzard(duration = 6.0) {
+    blizzardTimer = Math.max(blizzardTimer, duration);
+    if (flakes.length < 96) {
+      const add = Math.min(44, 96 - flakes.length);
+      for (let i = 0; i < add; i++) {
+        flakes.push({
+          x: Math.random() * W,
+          y: -Math.random() * H,
+          r: 1.2 + Math.random() * 2.4,
+          vy: 42 + Math.random() * 48,
+          vx: 45 + Math.random() * 55,
+          wobble: Math.random() * Math.PI * 2,
+          alpha: 0.4 + Math.random() * 0.55,
+          temp: true
+        });
+      }
     }
   }
 
-  // Secret keyword "snow" (when not typing in a field) -> 6s blizzard burst
   window.addEventListener("keydown", (e) => {
     const tag = (e.target?.tagName || "").toUpperCase();
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
     if (e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
       secretBuf = (secretBuf + e.key.toLowerCase()).slice(-6);
       if (secretBuf.endsWith("snow")) {
-        blizzardTimer = 6.0;
         secretBuf = "";
-        for (let i = 0; i < 48; i++) {
-          flakes.push({
-            x: Math.random() * W,
-            y: -Math.random() * H,
-            r: 1.2 + Math.random() * 2.4,
-            vy: 42 + Math.random() * 48,
-            vx: 45 + Math.random() * 55,
-            wobble: Math.random() * Math.PI * 2,
-            alpha: 0.4 + Math.random() * 0.55,
-            temp: true
-          });
-        }
+        triggerBlizzard(6.0);
       }
     }
   });
 
-  // Click snowmen to smash (3 fast smashes -> next snowman wears a golden crown),
-  // click Gara for a happy hop + hearts, or click the titlebar logo 5x for Aurora Borealis.
   window.addEventListener("click", (e) => {
-    if (e.target?.closest?.(".titlebar-logo")) {
-      const now = Date.now();
-      logoClicks = logoClicks.filter((ts) => now - ts < 2500);
-      logoClicks.push(now);
-      if (logoClicks.length >= 5) {
-        auroraTimer = 10.0;
-        logoClicks = [];
-        spawnSparkle(W * 0.5, 42, 12);
-      }
-      return;
-    }
-
     const topY = window.innerHeight - H;
     const localY = e.clientY - topY;
     if (localY < 0 || localY > H) return;
     const cx = e.clientX;
-
-    // Click on Gara -> happy hop + hearts + sparkles
-    const garaGy = groundY(gara.x);
-    if (Math.abs(cx - gara.x) <= 22 && localY >= garaGy - 46 && localY <= garaGy + 6) {
-      gara.hopTimer = 0.65;
-      spawnHearts(gara.x, garaGy - 22, 6);
-      spawnSparkle(gara.x, garaGy - 26, 7);
-      return;
-    }
 
     for (let i = snowmen.length - 1; i >= 0; i--) {
       const s = snowmen[i];
@@ -232,7 +201,6 @@
     return minX + Math.random() * (maxX - minX);
   }
 
-  // Ball rolling plan: 1 = bottom (big), 2 = middle (medium), 3 = head (small)
   const BALL_SPECS = [
     { stage: 1, startR: 4.5, endR: 15, dist: 125 },
     { stage: 2, startR: 3.8, endR: 11, dist: 100 },
@@ -253,8 +221,7 @@
     ballRot: 0,
     startX: 160,
     targetX: 400,
-    activeMan: null,
-    hopTimer: 0
+    activeMan: null
   };
 
   function setupBallTrip(ballIdx) {
@@ -349,7 +316,6 @@
     ctx.scale(1, meltScale);
     if (s.meltProg > 0) ctx.globalAlpha = Math.max(0, 1 - s.meltProg);
 
-    // Shadow
     ctx.fillStyle = "rgba(100, 125, 155, 0.24)";
     ctx.beginPath();
     ctx.ellipse(0, 0, 18, 4.5, 0, 0, Math.PI * 2);
@@ -396,26 +362,22 @@
     if (s.stage >= 3) {
       drawSnowball(0, -50, 8.5 * s.headPop, 0);
       if (s.headPop > 0.6) {
-        // Happy eyes
         ctx.fillStyle = "#181c24";
         ctx.beginPath();
         ctx.arc(-3, -52.5, 1.4, 0, Math.PI * 2);
         ctx.arc(3, -52.5, 1.4, 0, Math.PI * 2);
         ctx.fill();
-        // Cute tiny eye shine
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
         ctx.arc(-2.5, -53, 0.45, 0, Math.PI * 2);
         ctx.arc(3.5, -53, 0.45, 0, Math.PI * 2);
         ctx.fill();
-        // Proper HAPPY curved smile (U-shape)
         ctx.strokeStyle = "#181c24";
         ctx.lineWidth = 1.4;
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.arc(0, -49.2, 3.3, 0.18 * Math.PI, 0.82 * Math.PI);
         ctx.stroke();
-        // Carrot nose
         ctx.fillStyle = "#f97316";
         ctx.beginPath();
         ctx.moveTo(0, -50.8);
@@ -444,7 +406,6 @@
       ctx.translate(0, hy);
       ctx.rotate(Math.sin(s.hatDrop * 0.2) * 0.12);
       if (s.golden) {
-        // Secret golden crown
         ctx.fillStyle = "#fbbf24";
         ctx.beginPath();
         ctx.moveTo(-7.5, 1);
@@ -508,19 +469,34 @@
   }
 
   let lastTs = performance.now();
+  let lastDraw = 0;
+  let rafId = 0;
+  const FRAME_INTERVAL = 1000 / 30;
+
   function tick(ts) {
-    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    if (document.hidden) {
+      rafId = 0;
+      return;
+    }
+    rafId = requestAnimationFrame(tick);
+    if (ts - lastDraw < FRAME_INTERVAL) return;
+    lastDraw = ts;
+    const dt = Math.min(0.06, (ts - lastTs) / 1000);
     lastTs = ts;
     const t = ts / 1000;
 
     ctx.clearRect(0, 0, W, H);
 
-    // Easter egg timers
-    if (blizzardTimer > 0) blizzardTimer = Math.max(0, blizzardTimer - dt);
-    if (auroraTimer > 0) auroraTimer = Math.max(0, auroraTimer - dt);
-    if (gara.hopTimer > 0) gara.hopTimer = Math.max(0, gara.hopTimer - dt);
+    if (blizzardTimer > 0) {
+      blizzardTimer = Math.max(0, blizzardTimer - dt);
+    } else {
+      nextBlizzardIn -= dt;
+      if (nextBlizzardIn <= 0) {
+        triggerBlizzard(5.5 + Math.random() * 3.0);
+        nextBlizzardIn = 70 + Math.random() * 55;
+      }
+    }
 
-    // Rare shooting winter star
     nextStarIn -= dt;
     if (!shootingStar && nextStarIn <= 0) {
       shootingStar = {
@@ -540,7 +516,6 @@
       if (shootingStar.life >= shootingStar.maxLife) shootingStar = null;
     }
 
-    // Snowflakes
     const windBoost = blizzardTimer > 0 ? 55 : 0;
     for (let i = flakes.length - 1; i >= 0; i--) {
       const f = flakes[i];
@@ -559,16 +534,6 @@
       if (f.x > W + 10) f.x = -6;
     }
 
-    // Floating hearts (from clicking Gara)
-    for (let i = hearts.length - 1; i >= 0; i--) {
-      const h = hearts[i];
-      h.life += dt;
-      if (h.life >= h.maxLife) { hearts.splice(i, 1); continue; }
-      h.x += h.vx * dt;
-      h.y += h.vy * dt;
-    }
-
-    // Puffs
     for (let i = puffs.length - 1; i >= 0; i--) {
       const p = puffs[i];
       p.life += dt;
@@ -578,7 +543,6 @@
       p.y += p.vy * dt;
     }
 
-    // Smash debris
     for (let i = debris.length - 1; i >= 0; i--) {
       const d = debris[i];
       d.life += dt;
@@ -588,7 +552,6 @@
       d.y += d.vy * dt;
     }
 
-    // Sparkles
     for (let i = sparkles.length - 1; i >= 0; i--) {
       const sp = sparkles[i];
       sp.life += dt;
@@ -596,7 +559,6 @@
       sp.y += sp.vy * dt;
     }
 
-    // Snowmen pop/melt
     for (let i = snowmen.length - 1; i >= 0; i--) {
       const s = snowmen[i];
       if (s.stage >= 1 && s.bottomPop < 1) s.bottomPop = Math.min(1, s.bottomPop + dt * 4.5);
@@ -615,7 +577,6 @@
       }
     }
 
-    // Gara 3-snowball state machine
     gara.timer += dt;
     if (gara.phase === "walk_to_start") {
       const dx = gara.startX - gara.x;
@@ -720,36 +681,6 @@
       }
     }
 
-    if (gara.hopTimer > 0) {
-      gara.bob = Math.abs(Math.sin(gara.hopTimer * Math.PI * 3.1)) * 16;
-      gara.tilt = Math.sin(gara.hopTimer * Math.PI * 6.2) * 0.14;
-    }
-
-    // Aurora Borealis shimmer (easter egg)
-    if (auroraTimer > 0) {
-      const fade = Math.min(1, auroraTimer / 1.5, (10 - auroraTimer) / 0.8 + 0.1);
-      ctx.save();
-      ctx.globalAlpha = 0.24 * fade;
-      const grad = ctx.createLinearGradient(0, 0, W, 0);
-      grad.addColorStop(0, "rgba(56, 189, 248, 0)");
-      grad.addColorStop(0.25, "rgba(52, 211, 153, 0.85)");
-      grad.addColorStop(0.55, "rgba(129, 140, 248, 0.85)");
-      grad.addColorStop(0.8, "rgba(192, 132, 252, 0.75)");
-      grad.addColorStop(1, "rgba(56, 189, 248, 0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(0, H);
-      for (let x = 0; x <= W; x += 28) {
-        const y = 34 + Math.sin(x * 0.006 + t * 1.4) * 16 + Math.cos(x * 0.013 - t * 0.9) * 8;
-        ctx.lineTo(x, y);
-      }
-      ctx.lineTo(W, H);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Shooting star
     if (shootingStar) {
       const a = 1 - shootingStar.life / shootingStar.maxLife;
       ctx.save();
@@ -812,23 +743,15 @@
       ctx.restore();
     }
 
-    for (const h of hearts) {
-      const a = Math.max(0, 1 - h.life / h.maxLife);
-      ctx.save();
-      ctx.globalAlpha = a * 0.92;
-      ctx.translate(h.x, h.y);
-      ctx.fillStyle = "#fb7185";
-      const s = h.size;
-      ctx.beginPath();
-      ctx.moveTo(0, s * 0.6);
-      ctx.bezierCurveTo(-s * 1.4, -s * 0.5, -s * 0.7, -s * 1.6, 0, -s * 0.5);
-      ctx.bezierCurveTo(s * 0.7, -s * 1.6, s * 1.4, -s * 0.5, 0, s * 0.6);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    requestAnimationFrame(tick);
+    ctx.restore();
   }
 
-  requestAnimationFrame(tick);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !rafId) {
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(tick);
+    }
+  });
+
+  rafId = requestAnimationFrame(tick);
 })();
