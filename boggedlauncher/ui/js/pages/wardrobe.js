@@ -25,6 +25,45 @@ function getAllCapes(acc) {
   ];
 }
 
+function findAppliedSavedSkin(acc) {
+  const skins = state.store?.skins || [];
+  if (acc?.localSkinPath) {
+    const byPath = skins.find((s) => s.filePath && s.filePath === acc.localSkinPath);
+    if (byPath) return byPath;
+  }
+  if (state.appliedSkinId) {
+    const byId = skins.find((s) => s.id === state.appliedSkinId);
+    if (byId) return byId;
+  }
+  return null;
+}
+
+function hasPendingSkinApply() {
+  if (!state.selectedSkinId) return false;
+  const sk = (state.store?.skins || []).find((s) => s.id === state.selectedSkinId);
+  if (!sk) return false;
+  const acc = activeAccount();
+  const applied = findAppliedSavedSkin(acc);
+  const currentVariant = acc?.skinVariant === "slim" ? "slim" : "classic";
+  const targetVariant = state.previewSlim ? "slim" : "classic";
+  if (applied && applied.id === sk.id && currentVariant === targetVariant) {
+    return false;
+  }
+  return true;
+}
+
+function syncWardrobeSelectionWithAccount() {
+  const acc = activeAccount();
+  const applied = findAppliedSavedSkin(acc);
+  if (!state.selectedSkinId && applied) {
+    state.selectedSkinId = applied.id;
+    state.previewSkinUrl = applied.dataUrl;
+    state.previewSlim = acc?.skinVariant === "slim" || applied.variant === "slim";
+  } else if (!state.selectedSkinId && acc?.skinVariant) {
+    state.previewSlim = acc.skinVariant === "slim";
+  }
+}
+
 function renderWardrobeSectionsHtml() {
   const acc = activeAccount();
   const wf = state.wardrobeFilter || { query: "", collapsed: {} };
@@ -91,9 +130,10 @@ function renderWardrobeSectionsHtml() {
 }
 
 export function renderWardrobePage() {
+  syncWardrobeSelectionWithAccount();
   const acc = activeAccount();
   const wf = state.wardrobeFilter || { query: "", collapsed: {} };
-  const isSavedSelected = Boolean(state.selectedSkinId && (state.store.skins || []).some((s) => s.id === state.selectedSkinId));
+  const showApply = hasPendingSkinApply();
 
   return `
     <div class="wd-page">
@@ -124,7 +164,7 @@ export function renderWardrobePage() {
             <button type="button" id="btn-vw-flip" class="wd-ctrl-pill">${t("viewerFlip")}</button>
           </div>
 
-          <button type="button" id="btn-apply-selected-skin" class="btn btn-primary wd-apply-btn ${isSavedSelected ? "" : "hidden"}">${ICONS.check}<span>${t("applySkin")}</span></button>
+          <button type="button" id="btn-apply-selected-skin" class="btn btn-primary wd-apply-btn ${showApply ? "" : "hidden"}">${ICONS.check}<span>${t("applySkin")}</span></button>
         </aside>
 
         <div id="wd-sections-host" class="wd-sections">
@@ -169,8 +209,15 @@ function hydrateWardrobeThumbnails() {
 function syncApplyButton() {
   const btn = document.getElementById("btn-apply-selected-skin");
   if (!btn) return;
-  const isSaved = Boolean(state.selectedSkinId && (state.store.skins || []).some((s) => s.id === state.selectedSkinId));
-  btn.classList.toggle("hidden", !isSaved);
+  btn.classList.toggle("hidden", !hasPendingSkinApply());
+}
+
+function redrawSections() {
+  const host = document.getElementById("wd-sections-host");
+  if (!host) return;
+  host.innerHTML = renderWardrobeSectionsHtml();
+  bindWardrobeSectionEvents();
+  hydrateWardrobeThumbnails();
 }
 
 function bindWardrobeSectionEvents() {
@@ -180,12 +227,7 @@ function bindWardrobeSectionEvents() {
     btn.addEventListener("click", () => {
       const key = btn.dataset.wdToggle;
       state.wardrobeFilter.collapsed[key] = !state.wardrobeFilter.collapsed[key];
-      const host = document.getElementById("wd-sections-host");
-      if (host) {
-        host.innerHTML = renderWardrobeSectionsHtml();
-        bindWardrobeSectionEvents();
-        hydrateWardrobeThumbnails();
-      }
+      redrawSections();
     });
   });
 
@@ -226,12 +268,8 @@ function bindWardrobeSectionEvents() {
         await invoke("delete_skin", { skinId: btn.dataset.delSkin });
         await appActions.refreshBootstrap();
         if (state.selectedSkinId === btn.dataset.delSkin) state.selectedSkinId = null;
-        const host = document.getElementById("wd-sections-host");
-        if (host) {
-          host.innerHTML = renderWardrobeSectionsHtml();
-          bindWardrobeSectionEvents();
-          hydrateWardrobeThumbnails();
-        }
+        if (state.appliedSkinId === btn.dataset.delSkin) state.appliedSkinId = null;
+        redrawSections();
         syncApplyButton();
       } catch (err) {
         toast(String(err), "error");
@@ -259,12 +297,7 @@ function bindWardrobeSectionEvents() {
         if (added) {
           await appActions.refreshBootstrap();
           toast(t("capeAddedToast"), "success");
-          const host = document.getElementById("wd-sections-host");
-          if (host) {
-            host.innerHTML = renderWardrobeSectionsHtml();
-            bindWardrobeSectionEvents();
-            hydrateWardrobeThumbnails();
-          }
+          redrawSections();
         }
       } catch (err) {
         toast(String(err), "error");
@@ -286,12 +319,7 @@ function bindWardrobeSectionEvents() {
         state.skinViewer?.setCape(resolved || null);
         await appActions.refreshBootstrap();
         toast(t("capeActivatedToast"), "success");
-        const host = document.getElementById("wd-sections-host");
-        if (host) {
-          host.innerHTML = renderWardrobeSectionsHtml();
-          bindWardrobeSectionEvents();
-          hydrateWardrobeThumbnails();
-        }
+        redrawSections();
       } catch (err) {
         toast(String(err), "error");
       }
@@ -305,19 +333,14 @@ function bindWardrobeSectionEvents() {
       state.skinViewer?.setCape(null);
       await appActions.refreshBootstrap();
       toast(t("capeHiddenToast"), "info");
-      const host = document.getElementById("wd-sections-host");
-      if (host) {
-        host.innerHTML = renderWardrobeSectionsHtml();
-        bindWardrobeSectionEvents();
-        hydrateWardrobeThumbnails();
-      }
+      redrawSections();
     } catch (err) {
       toast(String(err), "error");
     }
   });
 }
 
-export async function bindWardrobeEvents() {
+export function bindWardrobeEvents() {
   const canvas = document.getElementById("skin3d-canvas");
   const acc = activeAccount();
 
@@ -328,38 +351,15 @@ export async function bindWardrobeEvents() {
       slim: state.previewSlim,
       zoom: 78
     });
-
-    let skinSrc = state.previewSkinUrl;
-    if (!skinSrc) {
-      if (acc?.localSkinPath) {
-        skinSrc = await invoke("fetch_texture_data_url", { target: acc.localSkinPath }).catch(() => null);
-      } else if (acc?.skinUrl) {
-        skinSrc = await invoke("fetch_texture_data_url", { target: acc.skinUrl }).catch(() => null);
-      }
-    }
-    state.skinViewer?.setSkin(skinSrc || createDefaultSkinDataUrl());
-
-    let capeSrc = state.previewCapeUrl;
-    if (!capeSrc && acc?.activeCapeId) {
-      const localC = state.store.customCapes.find((c) => c.id === acc.activeCapeId);
-      const msC = acc.capes?.find((c) => c.id === acc.activeCapeId);
-      if (localC) capeSrc = localC.dataUrl;
-      else if (msC?.url) capeSrc = await invoke("fetch_texture_data_url", { target: msC.url }).catch(() => null);
-    }
-    state.skinViewer?.setCape(capeSrc || (acc?.activeCapeId === null ? null : createBoggedCapeDataUrl()));
   }
 
+  // Bind ALL interactive controls synchronously so nothing blocks on remote fetches.
   hydrateWardrobeThumbnails();
   bindWardrobeSectionEvents();
 
   document.getElementById("wd-search")?.addEventListener("input", (e) => {
     state.wardrobeFilter.query = e.target.value;
-    const host = document.getElementById("wd-sections-host");
-    if (host) {
-      host.innerHTML = renderWardrobeSectionsHtml();
-      bindWardrobeSectionEvents();
-      hydrateWardrobeThumbnails();
-    }
+    redrawSections();
   });
 
   document.getElementById("btn-vw-walk")?.addEventListener("click", (e) => {
@@ -379,6 +379,7 @@ export async function bindWardrobeEvents() {
     state.skinViewer?.setSlim(state.previewSlim);
     e.currentTarget.textContent = state.previewSlim ? "Slim" : "Classic";
     e.currentTarget.classList.toggle("active", state.previewSlim);
+    syncApplyButton();
   });
 
   document.getElementById("btn-vw-flip")?.addEventListener("click", () => {
@@ -411,13 +412,13 @@ export async function bindWardrobeEvents() {
           state.previewSlim = added.variant === "slim";
           state.skinViewer?.setSlim(state.previewSlim);
           state.skinViewer?.setSkin(added.dataUrl);
-          toast(t("skinAddedToast"), "success");
-          const host = document.getElementById("wd-sections-host");
-          if (host) {
-            host.innerHTML = renderWardrobeSectionsHtml();
-            bindWardrobeSectionEvents();
-            hydrateWardrobeThumbnails();
+          const slimBtn = document.getElementById("btn-vw-slim");
+          if (slimBtn) {
+            slimBtn.textContent = state.previewSlim ? "Slim" : "Classic";
+            slimBtn.classList.toggle("active", state.previewSlim);
           }
+          toast(t("skinAddedToast"), "success");
+          redrawSections();
           syncApplyButton();
         }
       } catch (err) {
@@ -426,17 +427,52 @@ export async function bindWardrobeEvents() {
     });
   });
 
-  document.getElementById("btn-apply-selected-skin")?.addEventListener("click", async () => {
+  document.getElementById("btn-apply-selected-skin")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
     try {
+      const appliedId = state.selectedSkinId;
       await invoke("apply_skin", {
-        skinId: state.selectedSkinId,
+        skinId: appliedId,
         variant: state.previewSlim ? "slim" : "classic"
       });
+      state.appliedSkinId = appliedId;
       await appActions.refreshBootstrap();
       toast(t("skinAppliedToast"), "success");
-      appActions.render();
+      syncApplyButton();
     } catch (err) {
       toast(String(err), "error");
+    } finally {
+      btn.disabled = false;
     }
   });
+
+  // Load initial skin & cape asynchronously without blocking UI interactions.
+  const viewer = state.skinViewer;
+  if (viewer) {
+    (async () => {
+      let skinSrc = state.previewSkinUrl;
+      if (!skinSrc) {
+        if (acc?.localSkinPath) {
+          skinSrc = await invoke("fetch_texture_data_url", { target: acc.localSkinPath }).catch(() => null);
+        } else if (acc?.skinUrl) {
+          skinSrc = await invoke("fetch_texture_data_url", { target: acc.skinUrl }).catch(() => null);
+        }
+      }
+      if (!viewer.disposed) {
+        viewer.setSkin(skinSrc || createDefaultSkinDataUrl());
+      }
+
+      let capeSrc = state.previewCapeUrl;
+      if (!capeSrc && acc?.activeCapeId) {
+        const localC = (state.store?.customCapes || []).find((c) => c.id === acc.activeCapeId);
+        const msC = acc.capes?.find((c) => c.id === acc.activeCapeId);
+        if (localC) capeSrc = localC.dataUrl;
+        else if (msC?.url) capeSrc = await invoke("fetch_texture_data_url", { target: msC.url }).catch(() => null);
+      }
+      if (!viewer.disposed) {
+        viewer.setCape(capeSrc || (acc?.activeCapeId === null ? null : createBoggedCapeDataUrl()));
+      }
+    })();
+  }
 }

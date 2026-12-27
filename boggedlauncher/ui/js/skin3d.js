@@ -129,18 +129,20 @@ const FS_SRC = `
 precision mediump float;
 uniform sampler2D uTex;
 uniform float uAlphaCutoff;
+uniform float uOpaque;
 varying vec2 vUv;
 varying vec3 vNormal;
 void main() {
   vec4 c = texture2D(uTex, vUv);
-  if (c.a < uAlphaCutoff) discard;
+  if (uOpaque < 0.5 && c.a < uAlphaCutoff) discard;
   vec3 n = normalize(vNormal);
   vec3 keyLight = normalize(vec3(0.32, 0.72, 0.68));
   vec3 fillLight = normalize(vec3(-0.45, 0.25, -0.55));
   float diff = max(dot(n, keyLight), 0.0);
   float fill = max(dot(n, fillLight), 0.0) * 0.14;
   float light = 0.78 + diff * 0.22 + fill;
-  gl_FragColor = vec4(min(c.rgb * light, vec3(1.0)), c.a);
+  float alpha = uOpaque > 0.5 ? 1.0 : c.a;
+  gl_FragColor = vec4(min(c.rgb * light, vec3(1.0)), alpha);
 }
 `;
 
@@ -300,6 +302,7 @@ export class SkinViewer3D {
     this.uModel = gl.getUniformLocation(prog, "uModel");
     this.uTex = gl.getUniformLocation(prog, "uTex");
     this.uAlphaCutoff = gl.getUniformLocation(prog, "uAlphaCutoff");
+    this.uOpaque = gl.getUniformLocation(prog, "uOpaque");
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.enable(gl.BLEND);
@@ -528,12 +531,13 @@ export class SkinViewer3D {
     const rLegM = mat4Mul(mat4Translate(-2, -4, 0), mat4Mul(mat4RotX(-swing * 0.85), mat4Translate(0, -6, 0)));
     const lLegM = mat4Mul(mat4Translate(2, -4, 0), mat4Mul(mat4RotX(swing * 0.85), mat4Translate(0, -6, 0)));
 
-    // Pass 1: Solid inner body parts (CCW front faces, backface culled).
+    // Pass 1: Solid inner body parts (CCW front faces, opaque - never discard inner pixels).
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
     gl.frontFace(gl.CCW);
     gl.depthMask(true);
-    gl.uniform1f(this.uAlphaCutoff, 0.01);
+    gl.uniform1f(this.uOpaque, 1.0);
+    gl.uniform1f(this.uAlphaCutoff, 0.0);
 
     this.drawPart(this.meshes.head, headM, this.skinTex);
     this.drawPart(this.meshes.body, bodyM, this.skinTex);
@@ -543,10 +547,13 @@ export class SkinViewer3D {
     this.drawPart(this.meshes.lLeg, lLegM, this.skinTex);
 
     if (this.showCape && this.capeTex) {
-      const capeSwing = this.walk ? 0.24 + Math.abs(Math.sin(t)) * 0.16 : 0.18 + Math.sin(this.time) * 0.03;
+      const capeSwing = this.walk ? 0.2 + Math.abs(Math.sin(t)) * 0.14 : 0.14 + Math.sin(this.time) * 0.025;
       const capeM = mat4Mul(
-        mat4Translate(0, 8, -2.35),
-        mat4Mul(mat4RotX(-capeSwing), mat4Translate(0, -8, -0.5))
+        mat4Translate(0, 8, -2.25),
+        mat4Mul(
+          mat4RotX(capeSwing),
+          mat4Mul(mat4Translate(0, -8, -0.5), mat4RotY(Math.PI))
+        )
       );
       this.drawPart(this.meshes.cape, capeM, this.capeTex);
     }
@@ -554,6 +561,7 @@ export class SkinViewer3D {
     // Pass 2: Outer overlay layers (double-sided so inner faces of hats/sleeves show properly).
     if (this.outer) {
       gl.disable(gl.CULL_FACE);
+      gl.uniform1f(this.uOpaque, 0.0);
       gl.uniform1f(this.uAlphaCutoff, 0.1);
       this.drawPart(this.meshes.hat, headM, this.skinTex);
       this.drawPart(this.meshes.jacket, bodyM, this.skinTex);

@@ -4062,6 +4062,20 @@ body[data-accent="indigo"] .btn-play .progress-fill {
   color: var(--text-muted);
 }
 
+@font-face {
+  font-family: "Minecraft";
+  src: url("../assets/Minecraft.ttf") format("truetype");
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+.account-dropdown .acc-dropdown-name {
+  font-family: "Minecraft", var(--mono);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
 /* Wardrobe (Skin Selector) */
 .wd-page {
   padding: 22px 28px 64px;
@@ -4144,14 +4158,14 @@ body[data-accent="indigo"] .btn-play .progress-fill {
 }
 
 .wd-nametag {
-  padding: 4px 12px;
+  padding: 5px 14px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.06);
-  font-family: var(--mono);
+  font-family: "Minecraft", var(--mono);
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: 0.04em;
-  color: rgba(240, 242, 248, 0.92);
+  color: rgba(240, 242, 248, 0.94);
 }
 
 .wd-canvas-wrap {
@@ -4163,8 +4177,8 @@ body[data-accent="indigo"] .btn-play .progress-fill {
 }
 
 .wd-stage-canvas {
-  width: 280px;
-  height: 360px;
+  width: 270px;
+  height: 310px;
   cursor: grab;
   display: block;
 }
@@ -4196,6 +4210,8 @@ body[data-accent="indigo"] .btn-play .progress-fill {
 }
 
 .wd-stage-controls {
+  position: relative;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;

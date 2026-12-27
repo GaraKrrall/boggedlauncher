@@ -113,7 +113,7 @@ export function renderAccountDropdown() {
     ${state.store.accounts.map((a) => `
       <button class="dropdown-item" data-switch-acc="${esc(a.id)}">
         <span style="width:8px;height:8px;border-radius:50%;background:${a.id === active?.id ? "var(--green)" : "transparent"};border:1px solid var(--border-strong);"></span>
-        <span style="flex:1;font-weight:${a.id === active?.id ? "700" : "500"};">${esc(a.username)}</span>
+        <span class="acc-dropdown-name" style="flex:1;font-weight:${a.id === active?.id ? "700" : "500"};">${esc(a.username)}</span>
         <span style="font-size:10px;color:var(--text-muted);">${a.kind === "microsoft" ? "MS" : "OFF"}</span>
       </button>
     `).join("")}

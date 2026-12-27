@@ -70,6 +70,7 @@ export const state = {
   consoleFilter: { level: "ALL", query: "", autoScroll: true },
   skinViewer: null,
   selectedSkinId: null,
+  appliedSkinId: null,
   previewSkinUrl: null,
   previewCapeUrl: null,
   previewSlim: false,
