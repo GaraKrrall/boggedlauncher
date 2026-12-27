@@ -1,8 +1,7 @@
 import { invoke } from "../../api.js";
 import { ICONS } from "../../icons.js";
-import { renderMarkdown } from "../../markdown.js";
 import { state, activeInstance, appActions } from "../../core/state.js";
-import { t, esc, fmtSize, fmtDate, fmtPlayTime, fmtRelativeTime, toast, instanceIconHtml } from "../../core/utils.js";
+import { t, esc, fmtSize, fmtDate, fmtPlayTime, fmtRelativeTime, toast, safeCopy, instanceIconHtml, openInstanceFolder } from "../../core/utils.js";
 import { openModalSimple, closeModal } from "../../core/modal.js";
 import { renderHomeGridPage } from "../home.js";
 import {
@@ -23,10 +22,7 @@ export async function loadActiveInstanceDetails() {
     const logs = await invoke("get_instance_logs", { instanceId: instId });
     if (activeInstance()?.id !== instId) return;
     state.logs[instId] = logs;
-    if (sub === "overview") {
-      const shots = await invoke("list_screenshots", { instanceId: instId });
-      if (activeInstance()?.id === instId && state.subtab === sub) state.screenshots = shots;
-    } else if (sub === "mods") {
+    if (sub === "mods") {
       const mods = await invoke("list_installed_mods", { instanceId: instId });
       if (activeInstance()?.id === instId && state.subtab === sub) state.installedMods = mods;
     } else if (sub === "worlds") {
@@ -118,58 +114,6 @@ export function renderInstancePage() {
 
 function renderInstanceSubtab(inst) {
   const logLines = state.logs[inst.id] || [];
-  if (state.subtab === "overview") {
-    return `
-      <div class="overview-grid">
-        <div style="display:flex;flex-direction:column;gap:16px;">
-          <div class="card">
-            <div class="card-head">
-              <span class="card-title">${t("gameLog")}</span>
-              <span id="log-line-count" class="card-sub">${logLines.length} ${t("lines")}</span>
-            </div>
-            <div class="log-box js-live-log" data-filter-level="ALL" data-filter-query="" data-autoscroll="true">
-              ${logLines.slice(-120).map((line) => {
-      const lvl = line.includes("[ERROR]") ? "ERROR" : line.includes("[WARN]") ? "WARN" : "INFO";
-      return `<div class="log-line ${lvl}">${esc(line)}</div>`;
-    }).join("") || `<div class="log-line" style="color:var(--text-muted);">${esc(t("logEmpty"))}</div>`}
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <span class="card-title">${t("screenshots")}</span>
-              <button id="btn-open-shots" class="btn" style="padding:5px 10px;font-size:11.5px;">${ICONS.folder}<span>${t("folderShort")}</span></button>
-            </div>
-            ${state.screenshots.length === 0
-        ? `<div class="card-sub">${t("noShots")}</div>`
-        : `<div class="screenshots-grid">
-                  ${state.screenshots.map((s) => `
-                    <div class="shot-thumb" data-shot-idx="${esc(s.filename)}" data-shot-url="${esc(s.dataUrl)}">
-                      <img src="${esc(s.dataUrl)}" alt="${esc(s.filename)}">
-                    </div>
-                  `).join("")}
-                </div>`}
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <span class="card-title">${t("patchLog")}</span>
-            <button id="btn-refresh-releases" class="icon-btn-sm">${ICONS.sync}</button>
-          </div>
-          ${state.releases.length === 0
-        ? `<div class="card-sub">${esc(t("noReleases"))}</div>`
-        : state.releases.map((r) => `
-              <div class="patch-item">
-                <div class="patch-ver">${esc(r.name || r.tagName)}</div>
-                <div class="patch-date">${fmtDate(r.publishedAt)}</div>
-                <div class="patch-body patch-md">${r.body ? renderMarkdown(r.body) : `<p class="md-p">-</p>`}</div>
-              </div>
-            `).join("")}
-        </div>
-      </div>
-    `;
-  }
 
   if (state.subtab === "mods") {
     const ic = state.ic;
@@ -358,7 +302,11 @@ export function bindInstanceEvents() {
 
   document.getElementById("btn-play-inst")?.addEventListener("click", async () => {
     if (state.running.has(inst.id)) {
-      invoke("stop_instance", { instanceId: inst.id });
+      try {
+        await invoke("stop_instance", { instanceId: inst.id });
+      } catch (err) {
+        toast(String(err), "error");
+      }
       return;
     }
     try {
@@ -373,9 +321,8 @@ export function bindInstanceEvents() {
     }
   });
 
-  document.getElementById("btn-version-manage")?.addEventListener("click", () => appActions.openEditInstanceModal(inst));
   document.getElementById("btn-inst-settings")?.addEventListener("click", () => appActions.openEditInstanceModal(inst));
-  document.getElementById("btn-inst-folder")?.addEventListener("click", () => invoke("open_instance_folder", { instanceId: inst.id, subfolder: null }));
+  document.getElementById("btn-inst-folder")?.addEventListener("click", () => openInstanceFolder(inst.id, null));
   document.getElementById("btn-inst-export")?.addEventListener("click", () => appActions.openExportModpackModal(inst));
   document.getElementById("btn-hero-import")?.addEventListener("click", () => appActions.startModpackImportFlow());
 
@@ -436,34 +383,8 @@ export function bindInstanceEvents() {
     }
   });
 
-  document.querySelectorAll("[data-ic-ptab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const p = btn.dataset.icPtab;
-      state.ic.packTab = state.ic.packTab === p ? "all" : p;
-      appActions.render();
-    });
-  });
-
   bindModRowActions(inst);
   bindPackRowActions(inst);
-
-  document.getElementById("btn-open-shots")?.addEventListener("click", () => invoke("open_instance_folder", { instanceId: inst.id, subfolder: "screenshots" }));
-  document.getElementById("btn-refresh-releases")?.addEventListener("click", async () => {
-    await appActions.loadReleases();
-    appActions.render();
-  });
-
-  document.querySelectorAll("[data-shot-url]").forEach((el) => {
-    el.addEventListener("click", () => openModalSimple(`
-      <div style="padding:16px;">
-        <div class="card-head">
-          <span class="card-title">${esc(el.dataset.shotIdx)}</span>
-          <button class="icon-btn-sm" id="modal-close-btn">${ICONS.close}</button>
-        </div>
-        <img src="${esc(el.dataset.shotUrl)}" style="width:100%;border-radius:10px;display:block;">
-      </div>
-    `, 760));
-  });
 
   document.getElementById("btn-mod-local")?.addEventListener("click", async () => {
     try {
@@ -502,9 +423,9 @@ export function bindInstanceEvents() {
     });
   });
 
-  document.getElementById("btn-mod-folder")?.addEventListener("click", () => invoke("open_instance_folder", { instanceId: inst.id, subfolder: "mods" }));
+  document.getElementById("btn-mod-folder")?.addEventListener("click", () => openInstanceFolder(inst.id, "mods"));
 
-  document.getElementById("btn-worlds-folder")?.addEventListener("click", () => invoke("open_instance_folder", { instanceId: inst.id, subfolder: "saves" }));
+  document.getElementById("btn-worlds-folder")?.addEventListener("click", () => openInstanceFolder(inst.id, "saves"));
   document.getElementById("btn-worlds-refresh")?.addEventListener("click", () => {
     loadActiveInstanceDetails().then(() => {
       if (state.tab === "instance" && state.subtab === "worlds") appActions.render();
@@ -540,7 +461,7 @@ export function bindInstanceEvents() {
 
       menu.querySelector('[data-wc="folder"]')?.addEventListener("click", () => {
         menu.remove();
-        invoke("open_instance_folder", { instanceId: inst.id, subfolder: `saves/${folder}` });
+        openInstanceFolder(inst.id, `saves/${folder}`);
       });
 
       menu.querySelector('[data-wc="del"]')?.addEventListener("click", () => {
@@ -575,52 +496,73 @@ export function bindInstanceEvents() {
     });
   });
 
-  document.getElementById("btn-open-rp")?.addEventListener("click", () => invoke("open_instance_folder", { instanceId: inst.id, subfolder: "resourcepacks" }));
-  document.getElementById("btn-open-sp")?.addEventListener("click", () => invoke("open_instance_folder", { instanceId: inst.id, subfolder: "shaderpacks" }));
-
   document.getElementById("sw-inst-sync")?.addEventListener("click", async () => {
-    const updated = { ...inst, syncSettings: !inst.syncSettings };
-    await invoke("update_instance", { instance: updated });
-    await appActions.refreshBootstrap();
-    await loadActiveInstanceDetails();
-    appActions.render();
+    try {
+      const updated = { ...inst, syncSettings: !inst.syncSettings };
+      await invoke("update_instance", { instance: updated });
+      await appActions.refreshBootstrap();
+      await loadActiveInstanceDetails();
+      appActions.render();
+    } catch (err) {
+      toast(String(err), "error");
+    }
   });
 
   document.getElementById("sw-inst-servers")?.addEventListener("click", async () => {
-    const updated = { ...inst, syncServers: !inst.syncServers };
-    await invoke("update_instance", { instance: updated });
-    await appActions.refreshBootstrap();
-    await loadActiveInstanceDetails();
-    appActions.render();
+    try {
+      const updated = { ...inst, syncServers: !inst.syncServers };
+      await invoke("update_instance", { instance: updated });
+      await appActions.refreshBootstrap();
+      await loadActiveInstanceDetails();
+      appActions.render();
+    } catch (err) {
+      toast(String(err), "error");
+    }
   });
 
   document.getElementById("btn-sync-pull")?.addEventListener("click", async () => {
-    const n = await invoke("pull_shared_settings", { instanceId: inst.id });
-    toast(t("pulledKeysToast", { n }), "success");
-    await loadActiveInstanceDetails();
-    appActions.render();
+    try {
+      const n = await invoke("pull_shared_settings", { instanceId: inst.id });
+      toast(t("pulledKeysToast", { n }), "success");
+      await loadActiveInstanceDetails();
+      appActions.render();
+    } catch (err) {
+      toast(String(err), "error");
+    }
   });
 
   document.getElementById("btn-sync-push")?.addEventListener("click", async () => {
-    const n = await invoke("push_instance_settings", { instanceId: inst.id });
-    toast(t("pushedKeysToast", { n }), "success");
-    await loadActiveInstanceDetails();
-    appActions.render();
+    try {
+      const n = await invoke("push_instance_settings", { instanceId: inst.id });
+      toast(t("pushedKeysToast", { n }), "success");
+      await loadActiveInstanceDetails();
+      appActions.render();
+    } catch (err) {
+      toast(String(err), "error");
+    }
   });
 
   document.getElementById("btn-sync-all")?.addEventListener("click", async () => {
-    const n = await invoke("sync_all_instances");
-    toast(t("syncedAllToast", { n }), "success");
-    await loadActiveInstanceDetails();
-    appActions.render();
+    try {
+      const n = await invoke("sync_all_instances");
+      toast(t("syncedAllToast", { n }), "success");
+      await loadActiveInstanceDetails();
+      appActions.render();
+    } catch (err) {
+      toast(String(err), "error");
+    }
   });
 
   document.getElementById("btn-save-shared-opts")?.addEventListener("click", async () => {
-    const text = document.getElementById("ta-shared-opts").value;
-    await invoke("write_shared_options", { content: text });
-    toast(t("saveSharedOptionsOk"), "success");
-    await loadActiveInstanceDetails();
-    appActions.render();
+    try {
+      const text = document.getElementById("ta-shared-opts")?.value || "";
+      await invoke("write_shared_options", { content: text });
+      toast(t("saveSharedOptionsOk"), "success");
+      await loadActiveInstanceDetails();
+      appActions.render();
+    } catch (err) {
+      toast(String(err), "error");
+    }
   });
 
   document.querySelectorAll("[data-log-level]").forEach((btn) => {
@@ -637,14 +579,17 @@ export function bindInstanceEvents() {
   });
 
   document.getElementById("btn-log-copy")?.addEventListener("click", () => {
-    navigator.clipboard.writeText((state.logs[inst.id] || []).join("\n"));
-    toast(t("logsCopiedToast"), "success");
+    safeCopy((state.logs[inst.id] || []).join("\n"), t("logsCopiedToast"));
   });
 
   document.getElementById("btn-log-clear")?.addEventListener("click", async () => {
-    await invoke("clear_instance_logs", { instanceId: inst.id });
-    state.logs[inst.id] = [];
-    appActions.render();
+    try {
+      await invoke("clear_instance_logs", { instanceId: inst.id });
+      state.logs[inst.id] = [];
+      appActions.render();
+    } catch (err) {
+      toast(String(err), "error");
+    }
   });
 
   document.querySelectorAll(".js-live-log").forEach((box) => {

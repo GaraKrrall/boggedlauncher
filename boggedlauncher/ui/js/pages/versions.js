@@ -120,10 +120,14 @@ export function bindVersionsEvents() {
 
   document.querySelectorAll("[data-del-ver]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await invoke("delete_cached_version", { versionId: btn.dataset.delVer });
-      state.versionsLoaded = false;
-      await appActions.ensureTabData("versions");
-      appActions.render();
+      try {
+        await invoke("delete_cached_version", { versionId: btn.dataset.delVer });
+        state.versionsLoaded = false;
+        await appActions.ensureTabData("versions");
+        appActions.render();
+      } catch (err) {
+        toast(String(err), "error");
+      }
     });
   });
 }

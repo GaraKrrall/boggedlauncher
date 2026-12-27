@@ -2,7 +2,7 @@ import { invoke } from "../../api.js";
 import { ICONS, loaderIcon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
 import { state, activeInstance, appActions } from "../../core/state.js";
-import { t, esc, fmtDate, fmtCountCompact, toast } from "../../core/utils.js";
+import { t, esc, fmtDate, fmtCountCompact, toast, openExternalUrl } from "../../core/utils.js";
 import { openModalSimple } from "../../core/modal.js";
 import { mrCatLabel, mrProjectUrl, mrInstalledProjectIds } from "./helpers.js";
 
@@ -249,8 +249,7 @@ export function bindProjectDetailEvents() {
 
   document.querySelectorAll("[data-mr-open]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const url = btn.dataset.mrOpen;
-      if (url) invoke("open_external_url", { url });
+      openExternalUrl(btn.dataset.mrOpen);
     });
   });
 

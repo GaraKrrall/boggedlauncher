@@ -1,7 +1,7 @@
 import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
 import { state, appActions } from "../core/state.js";
-import { t, esc, toast } from "../core/utils.js";
+import { t, esc, toast, safeCopy, openExternalUrl } from "../core/utils.js";
 
 export function renderLoginView() {
   const hasAccounts = state.store.accounts.length > 0;
@@ -91,19 +91,18 @@ export function bindLoginEvents() {
 
   document.getElementById("btn-copy-code")?.addEventListener("click", () => {
     if (state.deviceCode) {
-      navigator.clipboard.writeText(state.deviceCode.userCode);
-      toast(t("codeCopied"), "success");
+      safeCopy(state.deviceCode.userCode, t("codeCopied"));
     }
   });
 
   document.getElementById("btn-open-ms-uri")?.addEventListener("click", () => {
     if (state.deviceCode) {
-      invoke("open_external_url", { url: state.deviceCode.verificationUri });
+      openExternalUrl(state.deviceCode.verificationUri);
     }
   });
 
   document.getElementById("btn-cancel-ms")?.addEventListener("click", () => {
-    invoke("cancel_ms_login");
+    invoke("cancel_ms_login").catch(() => { });
     state.loginMode = "main";
     state.deviceCode = null;
     appActions.render();

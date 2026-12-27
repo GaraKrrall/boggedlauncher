@@ -35,8 +35,6 @@ export const state = {
   syncStatus: null,
   sharedOptionsText: "",
   instanceOptionsText: "",
-  modSearch: { query: "", results: null, offset: 0, index: "relevance", loading: false, targetId: null },
-  packSearch: { query: "", results: null, offset: 0, index: "relevance", loading: false },
   mr: {
     projectType: "mod",
     query: "",

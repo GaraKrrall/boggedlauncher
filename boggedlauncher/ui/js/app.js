@@ -1,7 +1,7 @@
 import { invoke } from "./api.js";
 import { disposeSettingsEvents } from "./settings.js";
 import { state, appActions } from "./core/state.js";
-import { applyAccent, applyDocumentI18n } from "./core/utils.js";
+import { applyAccent, applyDocumentI18n, toast } from "./core/utils.js";
 import { initTitlebar, initListeners } from "./core/events.js";
 import { renderLoginView, bindLoginEvents } from "./pages/login.js";
 import { renderSidebar, bindShellEvents, renderSettingsPage, bindSettingsEvents } from "./pages/shell.js";
@@ -26,8 +26,6 @@ function renderActivePage() {
     case "home": return renderHomeGridPage();
     case "instance": return renderInstancePage();
     case "discover":
-    case "mods":
-    case "packs":
       return state.mr.detailHit ? renderProjectDetailPage() : renderModrinthPage();
     case "wardrobe": return renderWardrobePage();
     case "screenshots": return renderScreenshotsPage();
@@ -40,7 +38,7 @@ function renderActivePage() {
 function bindActivePageEvents() {
   if (state.tab === "home") bindHomeGridEvents();
   if (state.tab === "instance") bindInstanceEvents();
-  if (state.tab === "discover" || state.tab === "mods" || state.tab === "packs") {
+  if (state.tab === "discover") {
     if (state.mr.detailHit) bindProjectDetailEvents();
     else bindModrinthEvents();
   }
@@ -51,31 +49,36 @@ function bindActivePageEvents() {
 }
 
 function render() {
-  disposeSkinViewer();
-  disposeSettingsEvents();
-  applyAccent();
-  applyDocumentI18n();
-  const root = document.getElementById("app");
-  if (!state.settings || !state.store) return;
+  try {
+    disposeSkinViewer();
+    disposeSettingsEvents();
+    applyAccent();
+    applyDocumentI18n();
+    const root = document.getElementById("app");
+    if (!root || !state.settings || !state.store) return;
 
-  if (state.showLogin || state.store.accounts.length === 0) {
-    root.innerHTML = renderLoginView();
-    bindLoginEvents();
-    return;
-  }
+    if (state.showLogin || state.store.accounts.length === 0) {
+      root.innerHTML = renderLoginView();
+      bindLoginEvents();
+      return;
+    }
 
-  root.innerHTML = `
-    <div class="shell">
-      ${renderSidebar()}
-      <div class="main-area">
-        <div id="content-scroll" class="content-scroll">
-          ${renderActivePage()}
+    root.innerHTML = `
+      <div class="shell">
+        ${renderSidebar()}
+        <div class="main-area">
+          <div id="content-scroll" class="content-scroll">
+            ${renderActivePage()}
+          </div>
         </div>
       </div>
-    </div>
-  `;
-  bindShellEvents();
-  bindActivePageEvents();
+    `;
+    bindShellEvents();
+    bindActivePageEvents();
+  } catch (err) {
+    console.error("[render]", err);
+    toast(String(err?.message || err || "Render error"), "error");
+  }
 }
 
 async function ensureTabData(tab) {
@@ -84,7 +87,7 @@ async function ensureTabData(tab) {
     state.ssLoaded = true;
   }
   if (tab === "home") await loadActiveInstanceDetails();
-  if (tab === "discover" || tab === "mods" || tab === "packs") {
+  if (tab === "discover") {
     if (!state.versionsLoaded) {
       state.mcVersions = await invoke("list_mc_versions").catch(() => []);
       state.versionsLoaded = true;
@@ -94,7 +97,7 @@ async function ensureTabData(tab) {
     }
   }
   if (tab === "versions") {
-    state.javaRuntimes = await invoke("list_java_runtimes");
+    state.javaRuntimes = await invoke("list_java_runtimes").catch(() => []);
     if (!state.versionsLoaded) {
       state.mcVersions = await invoke("list_mc_versions").catch(() => []);
       state.versionsLoaded = true;

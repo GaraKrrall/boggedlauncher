@@ -1,7 +1,7 @@
 import { invoke } from "../../api.js";
 import { ICONS, loaderIcon } from "../../icons.js";
 import { state, activeInstance, PINNED_SLUGS, PINNED_SLUG_SET, appActions } from "../../core/state.js";
-import { t, esc, fmtCountCompact, fmtCountInt, fmtRelativeTime, toast } from "../../core/utils.js";
+import { t, esc, fmtCountCompact, fmtCountInt, fmtRelativeTime, toast, openExternalUrl } from "../../core/utils.js";
 import { renderWinterCardDecor } from "./winter-decor.js";
 import {
   MR_LOADERS,
@@ -453,8 +453,7 @@ export function bindModrinthEvents() {
   document.querySelectorAll("[data-mr-open]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const url = btn.dataset.mrOpen;
-      if (url) invoke("open_external_url", { url });
+      openExternalUrl(btn.dataset.mrOpen);
     });
   });
 

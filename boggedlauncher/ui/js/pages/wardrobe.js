@@ -243,10 +243,14 @@ export async function bindWardrobeEvents() {
   document.querySelectorAll("[data-del-skin]").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
-      await invoke("delete_skin", { skinId: btn.dataset.delSkin });
-      await appActions.refreshBootstrap();
-      if (state.selectedSkinId === btn.dataset.delSkin) state.selectedSkinId = null;
-      appActions.render();
+      try {
+        await invoke("delete_skin", { skinId: btn.dataset.delSkin });
+        await appActions.refreshBootstrap();
+        if (state.selectedSkinId === btn.dataset.delSkin) state.selectedSkinId = null;
+        appActions.render();
+      } catch (err) {
+        toast(String(err), "error");
+      }
     });
   });
 

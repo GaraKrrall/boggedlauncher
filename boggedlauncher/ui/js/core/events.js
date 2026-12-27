@@ -29,9 +29,9 @@ export function initTitlebar() {
   minBtn.innerHTML = ICONS.min;
   maxBtn.innerHTML = ICONS.max;
   closeBtn.innerHTML = ICONS.close;
-  minBtn.addEventListener("click", () => invoke("win_minimize"));
-  maxBtn.addEventListener("click", () => invoke("win_toggle_maximize"));
-  closeBtn.addEventListener("click", () => invoke("win_close"));
+  minBtn.addEventListener("click", () => invoke("win_minimize").catch(() => { }));
+  maxBtn.addEventListener("click", () => invoke("win_toggle_maximize").catch(() => { }));
+  closeBtn.addEventListener("click", () => invoke("win_close").catch(() => { }));
 }
 
 export function updateProgressDom(p) {
@@ -242,13 +242,28 @@ export async function initListeners() {
     showKernelPanic(p.code || "ERR_KERNEL_PANIC", p.message || "VFS: Unable to mount root fs on unknown-block(0,0)", p.source || "runtime");
   });
 
+  let recentSyncErrors = [];
   window.addEventListener("error", (e) => {
-    showKernelPanic("ERR_UNCAUGHT_EXCEPTION", e.message || String(e.error || "Unknown script error"), `${e.filename || "ui"}:${e.lineno || 0}`);
+    const msg = e.message || String(e.error || "Unknown script error");
+    const src = `${e.filename || "ui"}:${e.lineno || 0}`;
+    console.error("[UncaughtError]", src, msg, e.error);
+    const now = Date.now();
+    recentSyncErrors = recentSyncErrors.filter((ts) => now - ts < 2500);
+    recentSyncErrors.push(now);
+    const appEmpty = !document.getElementById("app")?.innerHTML.trim();
+    if (appEmpty || recentSyncErrors.length >= 3) {
+      showKernelPanic("ERR_UNCAUGHT_EXCEPTION", msg, src);
+    } else {
+      toast(msg.slice(0, 180), "error");
+    }
   });
 
   window.addEventListener("unhandledrejection", (e) => {
-    const reason = e.reason?.stack || e.reason?.message || String(e.reason || "Unhandled promise rejection");
-    showKernelPanic("ERR_UNHANDLED_REJECTION", String(reason).slice(0, 320), "promise");
+    e.preventDefault();
+    const raw = e.reason?.message || (typeof e.reason === "string" ? e.reason : String(e.reason || "Unexpected async error"));
+    console.error("[UnhandledRejection]", e.reason);
+    const clean = raw.replace(/\s+/g, " ").trim().slice(0, 200);
+    toast(clean || "An unexpected error occurred.", "error");
   });
 
   window.addEventListener("click", (e) => {

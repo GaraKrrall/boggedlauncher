@@ -1,3 +1,4 @@
+import { invoke } from "../api.js";
 import { tr } from "../i18n.js";
 import { loaderIcon } from "../icons.js";
 import { getEffectiveAccent } from "../settings.js";
@@ -74,13 +75,6 @@ export function fmtCountInt(num) {
   return n.toLocaleString(state.settings?.language === "en" ? "en-US" : "tr-TR");
 }
 
-export function fmtDownloads(num) {
-  const n = Number(num) || 0;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
-  return String(n);
-}
-
 export function fmtRelativeTime(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -133,4 +127,24 @@ export function instanceIconHtml(inst) {
     return `<img class="inst-custom-img" src="${esc(inst.customIconPath)}" alt="${esc(inst.name)}">`;
   }
   return loaderIcon(inst?.loader);
+}
+
+export async function openExternalUrl(url) {
+  if (!url) return;
+  try {
+    await invoke("open_external_url", { url });
+  } catch (err) {
+    console.error("[openExternalUrl]", err);
+    toast(String(err), "error");
+  }
+}
+
+export async function openInstanceFolder(instanceId, subfolder = null) {
+  if (!instanceId) return;
+  try {
+    await invoke("open_instance_folder", { instanceId, subfolder });
+  } catch (err) {
+    console.error("[openInstanceFolder]", err);
+    toast(String(err), "error");
+  }
 }

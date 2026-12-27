@@ -8,7 +8,7 @@ import {
   highlightUnsavedBar
 } from "../settings.js";
 import { state, activeAccount, activeInstance, appActions } from "../core/state.js";
-import { t, esc, toast, instanceIconHtml } from "../core/utils.js";
+import { t, esc, toast, instanceIconHtml, openExternalUrl, openInstanceFolder } from "../core/utils.js";
 
 export function getSettingsCtx() {
   return {
@@ -191,7 +191,7 @@ export function openInstanceContextMenu(anchor, instId) {
       const inst = state.store.instances.find((i) => i.id === instId);
       if (!inst) return;
       if (act === "edit") appActions.openEditInstanceModal(inst);
-      if (act === "folder") invoke("open_instance_folder", { instanceId: instId, subfolder: null });
+      if (act === "folder") openInstanceFolder(instId, null);
       if (act === "dup") {
         try {
           await invoke("duplicate_instance", { instanceId: instId });
@@ -233,24 +233,11 @@ export function bindShellEvents() {
     if (!canLeaveSettings()) return;
     appActions.startModpackImportFlow();
   });
-  document.getElementById("btn-sidebar-update")?.addEventListener("click", async () => {
-    if (state.updateInfo?.updateAvailable && state.updateInfo.release) {
-      try {
-        toast(t("updatingToast"), "info");
-        await invoke("install_update", { release: state.updateInfo.release });
-      } catch (err) {
-        toast(String(err), "error");
-      }
-    } else {
-      await appActions.runUpdateCheck(true);
-    }
-  });
 
   document.querySelectorAll("[data-ext-url]").forEach((el) => {
     el.addEventListener("click", (e) => {
       e.preventDefault();
-      const url = el.dataset.extUrl;
-      if (url) invoke("open_external_url", { url });
+      openExternalUrl(el.dataset.extUrl);
     });
   });
 
@@ -294,20 +281,6 @@ export function bindShellEvents() {
   });
 
   document.getElementById("btn-rail-account")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    state.accountMenuOpen = !state.accountMenuOpen;
-    renderAccountDropdown();
-  });
-
-  document.getElementById("btn-top-settings")?.addEventListener("click", async () => {
-    if (state.tab !== "settings") {
-      resetSettingsDraft(state.settings);
-    }
-    state.tab = "settings";
-    appActions.render();
-  });
-
-  document.getElementById("btn-account-pill")?.addEventListener("click", (e) => {
     e.stopPropagation();
     state.accountMenuOpen = !state.accountMenuOpen;
     renderAccountDropdown();
