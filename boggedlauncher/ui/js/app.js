@@ -113,9 +113,9 @@ function render() {
 
     const contentEl = document.getElementById("content-scroll");
     if (contentEl) {
-      const prevScroll = lastRenderedTab === state.tab ? contentEl.scrollTop : 0;
+      const tabChanged = lastRenderedTab !== state.tab;
       contentEl.innerHTML = renderActivePage();
-      contentEl.scrollTop = prevScroll;
+      if (tabChanged) contentEl.scrollTop = 0;
     }
     lastRenderedTab = state.tab;
     bindActivePageEvents();

@@ -1368,8 +1368,6 @@ button:disabled {
 }
 
 .ic-row {
-  content-visibility: auto;
-  contain-intrinsic-size: 62px;
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.1fr) auto;
   align-items: center;

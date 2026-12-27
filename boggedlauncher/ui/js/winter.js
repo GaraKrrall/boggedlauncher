@@ -1,3 +1,4 @@
+// Persistent Winter Overlay — Snow, Growing Snowbank, Gara (3-ball builder) & Click-to-Smash Snowmen
 (function initWinterShow() {
   if (document.getElementById("winter-canvas")) return;
 
@@ -56,6 +57,7 @@
     return base - Math.min(46, pile);
   }
 
+  // Gentle falling snow particles
   const flakes = [];
   for (let i = 0; i < 58; i++) {
     flakes.push({
@@ -69,6 +71,7 @@
     });
   }
 
+  // Puff, debris & sparkle particles
   const puffs = [];
   function spawnPuff(x, y, count = 6, speed = 32, sizeBoost = 0) {
     for (let i = 0; i < count; i++) {
@@ -88,6 +91,7 @@
 
   const debris = [];
   function spawnSmashDebris(x, gy, scarfColor) {
+    // Snow chunks flying outward
     for (let i = 0; i < 22; i++) {
       const ang = -Math.PI * (0.1 + Math.random() * 0.8);
       const sp = 55 + Math.random() * 110;
@@ -201,6 +205,7 @@
     return minX + Math.random() * (maxX - minX);
   }
 
+  // Ball rolling plan: 1 = bottom (big), 2 = middle (medium), 3 = head (small)
   const BALL_SPECS = [
     { stage: 1, startR: 4.5, endR: 15, dist: 125 },
     { stage: 2, startR: 3.8, endR: 11, dist: 100 },
@@ -316,6 +321,7 @@
     ctx.scale(1, meltScale);
     if (s.meltProg > 0) ctx.globalAlpha = Math.max(0, 1 - s.meltProg);
 
+    // Shadow
     ctx.fillStyle = "rgba(100, 125, 155, 0.24)";
     ctx.beginPath();
     ctx.ellipse(0, 0, 18, 4.5, 0, 0, Math.PI * 2);
@@ -362,22 +368,26 @@
     if (s.stage >= 3) {
       drawSnowball(0, -50, 8.5 * s.headPop, 0);
       if (s.headPop > 0.6) {
+        // Happy eyes
         ctx.fillStyle = "#181c24";
         ctx.beginPath();
         ctx.arc(-3, -52.5, 1.4, 0, Math.PI * 2);
         ctx.arc(3, -52.5, 1.4, 0, Math.PI * 2);
         ctx.fill();
+        // Cute tiny eye shine
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
         ctx.arc(-2.5, -53, 0.45, 0, Math.PI * 2);
         ctx.arc(3.5, -53, 0.45, 0, Math.PI * 2);
         ctx.fill();
+        // Proper HAPPY curved smile (U-shape)
         ctx.strokeStyle = "#181c24";
         ctx.lineWidth = 1.4;
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.arc(0, -49.2, 3.3, 0.18 * Math.PI, 0.82 * Math.PI);
         ctx.stroke();
+        // Carrot nose
         ctx.fillStyle = "#f97316";
         ctx.beginPath();
         ctx.moveTo(0, -50.8);
@@ -406,6 +416,7 @@
       ctx.translate(0, hy);
       ctx.rotate(Math.sin(s.hatDrop * 0.2) * 0.12);
       if (s.golden) {
+        // Secret golden crown
         ctx.fillStyle = "#fbbf24";
         ctx.beginPath();
         ctx.moveTo(-7.5, 1);
@@ -469,9 +480,7 @@
   }
 
   let lastTs = performance.now();
-  let lastDraw = 0;
   let rafId = 0;
-  const FRAME_INTERVAL = 1000 / 30;
 
   function tick(ts) {
     if (document.hidden) {
@@ -479,9 +488,7 @@
       return;
     }
     rafId = requestAnimationFrame(tick);
-    if (ts - lastDraw < FRAME_INTERVAL) return;
-    lastDraw = ts;
-    const dt = Math.min(0.06, (ts - lastTs) / 1000);
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
     lastTs = ts;
     const t = ts / 1000;
 
@@ -534,6 +541,7 @@
       if (f.x > W + 10) f.x = -6;
     }
 
+    // Puffs
     for (let i = puffs.length - 1; i >= 0; i--) {
       const p = puffs[i];
       p.life += dt;
@@ -543,6 +551,7 @@
       p.y += p.vy * dt;
     }
 
+    // Smash debris
     for (let i = debris.length - 1; i >= 0; i--) {
       const d = debris[i];
       d.life += dt;
@@ -552,6 +561,7 @@
       d.y += d.vy * dt;
     }
 
+    // Sparkles
     for (let i = sparkles.length - 1; i >= 0; i--) {
       const sp = sparkles[i];
       sp.life += dt;
@@ -559,6 +569,7 @@
       sp.y += sp.vy * dt;
     }
 
+    // Snowmen pop/melt
     for (let i = snowmen.length - 1; i >= 0; i--) {
       const s = snowmen[i];
       if (s.stage >= 1 && s.bottomPop < 1) s.bottomPop = Math.min(1, s.bottomPop + dt * 4.5);
@@ -577,6 +588,7 @@
       }
     }
 
+    // Gara 3-snowball state machine
     gara.timer += dt;
     if (gara.phase === "walk_to_start") {
       const dx = gara.startX - gara.x;
