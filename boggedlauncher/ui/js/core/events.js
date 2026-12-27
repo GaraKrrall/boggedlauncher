@@ -1,7 +1,7 @@
 import { invoke, listen } from "../api.js";
 import { ICONS } from "../icons.js";
 import { state, activeInstance } from "./state.js";
-import { t, esc, toast } from "./utils.js";
+import { t, esc, toast, openExternalUrl } from "./utils.js";
 import { closeModal } from "./modal.js";
 
 const GECKO_ASCII = [
@@ -267,6 +267,12 @@ export async function initListeners() {
   });
 
   window.addEventListener("click", (e) => {
+    const extEl = e.target.closest("[data-ext-url]");
+    if (extEl) {
+      e.preventDefault();
+      openExternalUrl(extEl.dataset.extUrl);
+      return;
+    }
     if (!e.target.closest(".account-zone") && state.accountMenuOpen) {
       state.accountMenuOpen = false;
       document.querySelector(".account-dropdown")?.remove();

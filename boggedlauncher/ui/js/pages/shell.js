@@ -8,7 +8,7 @@ import {
   highlightUnsavedBar
 } from "../settings.js";
 import { state, activeAccount, activeInstance, appActions } from "../core/state.js";
-import { t, esc, toast, instanceIconHtml, openExternalUrl, openInstanceFolder } from "../core/utils.js";
+import { t, esc, toast, instanceIconHtml, openInstanceFolder } from "../core/utils.js";
 
 export function getSettingsCtx() {
   return {
@@ -232,13 +232,6 @@ export function bindShellEvents() {
   document.getElementById("btn-sidebar-import")?.addEventListener("click", () => {
     if (!canLeaveSettings()) return;
     appActions.startModpackImportFlow();
-  });
-
-  document.querySelectorAll("[data-ext-url]").forEach((el) => {
-    el.addEventListener("click", (e) => {
-      e.preventDefault();
-      openExternalUrl(el.dataset.extUrl);
-    });
   });
 
   document.querySelectorAll("[data-select-inst]").forEach((el) => {

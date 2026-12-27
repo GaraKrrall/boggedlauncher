@@ -1,6 +1,6 @@
 import { invoke } from "./api.js";
 import { disposeSettingsEvents } from "./settings.js";
-import { state, appActions } from "./core/state.js";
+import { state, appActions, initModMetaCache } from "./core/state.js";
 import { applyAccent, applyDocumentI18n, toast } from "./core/utils.js";
 import { initTitlebar, initListeners } from "./core/events.js";
 import { renderLoginView, bindLoginEvents } from "./pages/login.js";
@@ -48,6 +48,28 @@ function bindActivePageEvents() {
   if (state.tab === "settings") bindSettingsEvents();
 }
 
+let lastSidebarSig = null;
+let lastRenderedTab = null;
+
+function computeSidebarSig() {
+  const acc = state.store?.accounts?.find((a) => a.id === state.store?.activeAccountId);
+  const instSig = (state.store?.instances || [])
+    .map((i) => `${i.id}:${i.name}:${i.minecraftVersion}:${i.loader}:${i.customIconPath ? i.customIconPath.slice(-24) : ""}`)
+    .join("|");
+  return [
+    state.tab,
+    state.store?.activeInstanceId || "",
+    state.settings?.language || "",
+    acc?.id || "",
+    acc?.username || "",
+    acc?.avatarDataUrl ? 1 : 0,
+    state.updateInfo?.updateAvailable ? 1 : 0,
+    state.updateReadyToApply ? 1 : 0,
+    state.updateInfo?.latestVersion || "",
+    instSig
+  ].join("##");
+}
+
 function render() {
   try {
     disposeSkinViewer();
@@ -58,22 +80,44 @@ function render() {
     if (!root || !state.settings || !state.store) return;
 
     if (state.showLogin || state.store.accounts.length === 0) {
+      lastSidebarSig = null;
+      lastRenderedTab = null;
       root.innerHTML = renderLoginView();
       bindLoginEvents();
       return;
     }
 
-    root.innerHTML = `
-      <div class="shell">
-        ${renderSidebar()}
-        <div class="main-area">
-          <div id="content-scroll" class="content-scroll">
-            ${renderActivePage()}
+    let shellEl = root.querySelector(":scope > .shell");
+    if (!shellEl) {
+      root.innerHTML = `
+        <div class="shell">
+          <div id="sidebar-slot" style="display:contents;"></div>
+          <div class="main-area">
+            <div id="content-scroll" class="content-scroll"></div>
           </div>
         </div>
-      </div>
-    `;
-    bindShellEvents();
+      `;
+      shellEl = root.querySelector(":scope > .shell");
+      lastSidebarSig = null;
+    }
+
+    const nextSidebarSig = computeSidebarSig();
+    if (nextSidebarSig !== lastSidebarSig) {
+      const sbSlot = document.getElementById("sidebar-slot");
+      if (sbSlot) {
+        sbSlot.innerHTML = renderSidebar();
+        bindShellEvents();
+      }
+      lastSidebarSig = nextSidebarSig;
+    }
+
+    const contentEl = document.getElementById("content-scroll");
+    if (contentEl) {
+      const prevScroll = lastRenderedTab === state.tab ? contentEl.scrollTop : 0;
+      contentEl.innerHTML = renderActivePage();
+      contentEl.scrollTop = prevScroll;
+    }
+    lastRenderedTab = state.tab;
     bindActivePageEvents();
   } catch (err) {
     console.error("[render]", err);
@@ -133,7 +177,7 @@ Object.assign(appActions, {
 async function main() {
   try {
     initTitlebar();
-    await refreshBootstrap();
+    await Promise.all([refreshBootstrap(), initModMetaCache()]);
     render();
     await initListeners();
 

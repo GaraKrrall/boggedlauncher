@@ -1,3 +1,5 @@
+import { loadModMetaCache, scheduleSaveModMetaCache } from "./cache.js";
+
 export const PINNED_SLUGS = Object.freeze(["structures-mod", "structures-pluss"]);
 export const PINNED_SLUG_SET = new Set(PINNED_SLUGS);
 
@@ -22,10 +24,7 @@ export const state = {
   versionsFilter: { query: "", snapshots: false, old: false },
   javaRuntimes: [],
   installedMods: [],
-  modMetaCache: (() => {
-    try { return JSON.parse(localStorage.getItem("bogged_mod_meta_v1") || "{}"); }
-    catch { return {}; }
-  })(),
+  modMetaCache: {},
   worlds: [],
   packs: [],
   screenshots: [],
@@ -106,8 +105,10 @@ export function activeInstance() {
   return state.store?.instances?.find((i) => i.id === id) || state.store?.instances?.[0] || null;
 }
 
+export async function initModMetaCache() {
+  await loadModMetaCache(state.modMetaCache);
+}
+
 export function saveModMetaCache() {
-  try {
-    localStorage.setItem("bogged_mod_meta_v1", JSON.stringify(state.modMetaCache));
-  } catch { /* ignore quota */ }
+  scheduleSaveModMetaCache(state.modMetaCache);
 }
