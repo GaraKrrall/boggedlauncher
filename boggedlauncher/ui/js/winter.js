@@ -119,12 +119,85 @@
   const snowmen = [];
   const SCARF_COLORS = ["#1bd96a", "#e5484d", "#3b82f6", "#f59e0b", "#a855f7"];
 
-  // Click anywhere on a snowman to smash it & grow the snowbank!
+  // Micro winter easter eggs state
+  const hearts = [];
+  let blizzardTimer = 0;
+  let auroraTimer = 0;
+  let nextGoldenSnowman = false;
+  let smashStreak = [];
+  let logoClicks = [];
+  let secretBuf = "";
+  let shootingStar = null;
+  let nextStarIn = 35 + Math.random() * 30;
+
+  function spawnHearts(x, y, count = 5) {
+    for (let i = 0; i < count; i++) {
+      hearts.push({
+        x: x + (Math.random() - 0.5) * 26,
+        y: y - 16 - Math.random() * 14,
+        vx: (Math.random() - 0.5) * 24,
+        vy: -24 - Math.random() * 22,
+        size: 3.2 + Math.random() * 2,
+        life: 0,
+        maxLife: 0.9 + Math.random() * 0.45
+      });
+    }
+  }
+
+  // Secret keyword "snow" (when not typing in a field) -> 6s blizzard burst
+  window.addEventListener("keydown", (e) => {
+    const tag = (e.target?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+    if (e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
+      secretBuf = (secretBuf + e.key.toLowerCase()).slice(-6);
+      if (secretBuf.endsWith("snow")) {
+        blizzardTimer = 6.0;
+        secretBuf = "";
+        for (let i = 0; i < 48; i++) {
+          flakes.push({
+            x: Math.random() * W,
+            y: -Math.random() * H,
+            r: 1.2 + Math.random() * 2.4,
+            vy: 42 + Math.random() * 48,
+            vx: 45 + Math.random() * 55,
+            wobble: Math.random() * Math.PI * 2,
+            alpha: 0.4 + Math.random() * 0.55,
+            temp: true
+          });
+        }
+      }
+    }
+  });
+
+  // Click snowmen to smash (3 fast smashes -> next snowman wears a golden crown),
+  // click Gara for a happy hop + hearts, or click the titlebar logo 5x for Aurora Borealis.
   window.addEventListener("click", (e) => {
+    if (e.target?.closest?.(".titlebar-logo")) {
+      const now = Date.now();
+      logoClicks = logoClicks.filter((ts) => now - ts < 2500);
+      logoClicks.push(now);
+      if (logoClicks.length >= 5) {
+        auroraTimer = 10.0;
+        logoClicks = [];
+        spawnSparkle(W * 0.5, 42, 12);
+      }
+      return;
+    }
+
     const topY = window.innerHeight - H;
     const localY = e.clientY - topY;
     if (localY < 0 || localY > H) return;
     const cx = e.clientX;
+
+    // Click on Gara -> happy hop + hearts + sparkles
+    const garaGy = groundY(gara.x);
+    if (Math.abs(cx - gara.x) <= 22 && localY >= garaGy - 46 && localY <= garaGy + 6) {
+      gara.hopTimer = 0.65;
+      spawnHearts(gara.x, garaGy - 22, 6);
+      spawnSparkle(gara.x, garaGy - 26, 7);
+      return;
+    }
+
     for (let i = snowmen.length - 1; i >= 0; i--) {
       const s = snowmen[i];
       if (s.melting) continue;
@@ -135,6 +208,15 @@
         if (mounds.length > 24) mounds.shift();
         if (gara.activeMan === s) gara.activeMan = null;
         snowmen.splice(i, 1);
+
+        const now = Date.now();
+        smashStreak = smashStreak.filter((ts) => now - ts < 8000);
+        smashStreak.push(now);
+        if (smashStreak.length >= 3) {
+          nextGoldenSnowman = true;
+          smashStreak = [];
+          spawnSparkle(s.x, gy - 34, 14);
+        }
         break;
       }
     }
@@ -171,7 +253,8 @@
     ballRot: 0,
     startX: 160,
     targetX: 400,
-    activeMan: null
+    activeMan: null,
+    hopTimer: 0
   };
 
   function setupBallTrip(ballIdx) {
@@ -360,19 +443,41 @@
       ctx.save();
       ctx.translate(0, hy);
       ctx.rotate(Math.sin(s.hatDrop * 0.2) * 0.12);
-      ctx.fillStyle = s.scarf;
-      ctx.beginPath();
-      ctx.arc(0, 0, 8, Math.PI, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "#f4f7fb";
-      ctx.beginPath();
-      ctx.roundRect(-9, -2.5, 18, 4.2, 2);
-      ctx.fill();
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.arc(0, -9.5, 2.8, 0, Math.PI * 2);
-      ctx.fill();
+      if (s.golden) {
+        // Secret golden crown
+        ctx.fillStyle = "#fbbf24";
+        ctx.beginPath();
+        ctx.moveTo(-7.5, 1);
+        ctx.lineTo(-8.5, -8.5);
+        ctx.lineTo(-3.5, -4);
+        ctx.lineTo(0, -10.5);
+        ctx.lineTo(3.5, -4);
+        ctx.lineTo(8.5, -8.5);
+        ctx.lineTo(7.5, 1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#d97706";
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath();
+        ctx.arc(0, -3.5, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = s.scarf;
+        ctx.beginPath();
+        ctx.arc(0, 0, 8, Math.PI, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#f4f7fb";
+        ctx.beginPath();
+        ctx.roundRect(-9, -2.5, 18, 4.2, 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(0, -9.5, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
     ctx.restore();
@@ -410,17 +515,57 @@
 
     ctx.clearRect(0, 0, W, H);
 
+    // Easter egg timers
+    if (blizzardTimer > 0) blizzardTimer = Math.max(0, blizzardTimer - dt);
+    if (auroraTimer > 0) auroraTimer = Math.max(0, auroraTimer - dt);
+    if (gara.hopTimer > 0) gara.hopTimer = Math.max(0, gara.hopTimer - dt);
+
+    // Rare shooting winter star
+    nextStarIn -= dt;
+    if (!shootingStar && nextStarIn <= 0) {
+      shootingStar = {
+        x: W * (0.15 + Math.random() * 0.55),
+        y: 12 + Math.random() * 28,
+        vx: 220 + Math.random() * 90,
+        vy: 38 + Math.random() * 22,
+        life: 0,
+        maxLife: 0.75
+      };
+      nextStarIn = 42 + Math.random() * 35;
+    }
+    if (shootingStar) {
+      shootingStar.life += dt;
+      shootingStar.x += shootingStar.vx * dt;
+      shootingStar.y += shootingStar.vy * dt;
+      if (shootingStar.life >= shootingStar.maxLife) shootingStar = null;
+    }
+
     // Snowflakes
-    for (const f of flakes) {
-      f.wobble += dt * 1.4;
-      f.y += f.vy * dt;
-      f.x += (f.vx + Math.sin(f.wobble) * 10) * dt;
+    const windBoost = blizzardTimer > 0 ? 55 : 0;
+    for (let i = flakes.length - 1; i >= 0; i--) {
+      const f = flakes[i];
+      f.wobble += dt * (blizzardTimer > 0 ? 3.2 : 1.4);
+      f.y += (f.vy + (blizzardTimer > 0 ? 28 : 0)) * dt;
+      f.x += (f.vx + windBoost + Math.sin(f.wobble) * 10) * dt;
       if (f.y > groundY(f.x) + 2) {
+        if (f.temp && blizzardTimer <= 0) {
+          flakes.splice(i, 1);
+          continue;
+        }
         f.y = -6 - Math.random() * 16;
         f.x = Math.random() * W;
       }
       if (f.x < -10) f.x = W + 6;
       if (f.x > W + 10) f.x = -6;
+    }
+
+    // Floating hearts (from clicking Gara)
+    for (let i = hearts.length - 1; i >= 0; i--) {
+      const h = hearts[i];
+      h.life += dt;
+      if (h.life >= h.maxLife) { hearts.splice(i, 1); continue; }
+      h.x += h.vx * dt;
+      h.y += h.vy * dt;
     }
 
     // Puffs
@@ -511,6 +656,8 @@
         gara.ballR = 0;
         gara.tilt = 0;
         if (gara.ballIndex === 0) {
+          const isGolden = nextGoldenSnowman;
+          nextGoldenSnowman = false;
           const man = {
             x: gara.targetX,
             stage: 1,
@@ -519,7 +666,8 @@
             headPop: 0,
             hatDrop: 46,
             hatLanded: false,
-            scarf: SCARF_COLORS[Math.floor(Math.random() * SCARF_COLORS.length)],
+            golden: isGolden,
+            scarf: isGolden ? "#f59e0b" : SCARF_COLORS[Math.floor(Math.random() * SCARF_COLORS.length)],
             melting: false,
             meltProg: 0
           };
@@ -572,6 +720,49 @@
       }
     }
 
+    if (gara.hopTimer > 0) {
+      gara.bob = Math.abs(Math.sin(gara.hopTimer * Math.PI * 3.1)) * 16;
+      gara.tilt = Math.sin(gara.hopTimer * Math.PI * 6.2) * 0.14;
+    }
+
+    // Aurora Borealis shimmer (easter egg)
+    if (auroraTimer > 0) {
+      const fade = Math.min(1, auroraTimer / 1.5, (10 - auroraTimer) / 0.8 + 0.1);
+      ctx.save();
+      ctx.globalAlpha = 0.24 * fade;
+      const grad = ctx.createLinearGradient(0, 0, W, 0);
+      grad.addColorStop(0, "rgba(56, 189, 248, 0)");
+      grad.addColorStop(0.25, "rgba(52, 211, 153, 0.85)");
+      grad.addColorStop(0.55, "rgba(129, 140, 248, 0.85)");
+      grad.addColorStop(0.8, "rgba(192, 132, 252, 0.75)");
+      grad.addColorStop(1, "rgba(56, 189, 248, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      for (let x = 0; x <= W; x += 28) {
+        const y = 34 + Math.sin(x * 0.006 + t * 1.4) * 16 + Math.cos(x * 0.013 - t * 0.9) * 8;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Shooting star
+    if (shootingStar) {
+      const a = 1 - shootingStar.life / shootingStar.maxLife;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 250, 220, ${a * 0.85})`;
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(shootingStar.x, shootingStar.y);
+      ctx.lineTo(shootingStar.x - shootingStar.vx * 0.09, shootingStar.y - shootingStar.vy * 0.09);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     drawSnowbank();
     for (const s of snowmen) drawSnowman(s, t);
     for (const f of flakes) {
@@ -617,6 +808,21 @@
       ctx.lineTo(-s * 1.4, 0);
       ctx.lineTo(-s * 0.45, -s * 0.45);
       ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (const h of hearts) {
+      const a = Math.max(0, 1 - h.life / h.maxLife);
+      ctx.save();
+      ctx.globalAlpha = a * 0.92;
+      ctx.translate(h.x, h.y);
+      ctx.fillStyle = "#fb7185";
+      const s = h.size;
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.6);
+      ctx.bezierCurveTo(-s * 1.4, -s * 0.5, -s * 0.7, -s * 1.6, 0, -s * 0.5);
+      ctx.bezierCurveTo(s * 0.7, -s * 1.6, s * 1.4, -s * 0.5, 0, s * 0.6);
       ctx.fill();
       ctx.restore();
     }
