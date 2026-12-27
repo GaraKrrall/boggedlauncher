@@ -74,7 +74,8 @@ export const state = {
   previewCapeUrl: null,
   previewSlim: false,
   viewerWalk: true,
-  viewerOuter: true
+  viewerOuter: true,
+  wardrobeFilter: { query: "", collapsed: { saved: false, defaults: false, capes: false } }
 };
 
 // Shared action hooks registered by app.js to avoid circular imports between modules.
