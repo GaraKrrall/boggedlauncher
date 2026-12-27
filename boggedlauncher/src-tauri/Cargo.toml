@@ -1,6 +1,6 @@
 [package]
 name = "bogged-launcher"
-version = "26.0.8"
+version = "26.0.9"
 description = "Bogged Launcher by Bogged Studios"
 authors = ["Bogged Studios"]
 edition = "2021"

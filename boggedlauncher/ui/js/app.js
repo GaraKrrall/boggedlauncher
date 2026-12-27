@@ -1483,7 +1483,7 @@ function renderModrinthPage() {
   const visibleVersions = defaultVersions.filter((v) => !vQuery || v.toLowerCase().includes(vQuery)).slice(0, 60);
 
   const hasActiveFilters = Boolean(s.selectedCategories.length || s.selectedEnvs.length || activeVersion || activeLoader || qContent);
-  const showPinned = (ptype === "mod" || ptype === "datapack") && s.offset === 0;
+  const showPinned = (ptype === "mod" || ptype === "datapack") && s.offset === 0 && !(s.query || "").trim();
 
   return `
     <div class="mr-layout">
@@ -2407,6 +2407,7 @@ function bindModrinthEvents() {
       const next = btn.dataset.mrTab;
       if (next === s.projectType) return;
       s.projectType = next;
+      if (mrSearchTimer) { clearTimeout(mrSearchTimer); mrSearchTimer = null; }
       s.selectedCategories = [];
       s.offset = 0;
       s.versionFilterManual = false;
@@ -2432,9 +2433,36 @@ function bindModrinthEvents() {
 
   document.getElementById("mr-search-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (mrSearchTimer) { clearTimeout(mrSearchTimer); mrSearchTimer = null; }
     s.query = document.getElementById("mr-query")?.value || "";
     await runModrinthSearch(0);
     render();
+  });
+
+  document.getElementById("mr-query")?.addEventListener("input", (e) => {
+    s.query = e.target.value;
+    if (mrSearchTimer) clearTimeout(mrSearchTimer);
+    const typedVal = s.query;
+    mrSearchTimer = setTimeout(async () => {
+      mrSearchTimer = null;
+      if (state.tab !== "discover" || s.detailHit) return;
+      await runModrinthSearch(0);
+      if (state.tab !== "discover" || s.detailHit || s.query !== typedVal) return;
+      const activeEl = document.activeElement;
+      const wasFocused = activeEl && activeEl.id === "mr-query";
+      const selStart = wasFocused ? activeEl.selectionStart : null;
+      const selEnd = wasFocused ? activeEl.selectionEnd : null;
+      render();
+      if (wasFocused) {
+        const nextInput = document.getElementById("mr-query");
+        if (nextInput) {
+          nextInput.focus();
+          if (selStart !== null && selEnd !== null) {
+            nextInput.setSelectionRange(selStart, selEnd);
+          }
+        }
+      }
+    }, 250);
   });
 
   document.getElementById("mr-target")?.addEventListener("change", async (e) => {
@@ -3703,9 +3731,13 @@ async function fetchPinnedModrinthHits() {
   }
 }
 
+let mrSearchSeq = 0;
+let mrSearchTimer = null;
+
 async function runModrinthSearch(offset = 0) {
   const s = state.mr;
   const ptype = s.projectType || "mod";
+  const mySeq = ++mrSearchSeq;
   s.loading = true;
   s.offset = offset;
   const target = state.store.instances.find((i) => i.id === (s.targetId || state.store.activeInstanceId)) || activeInstance();
@@ -3716,7 +3748,7 @@ async function runModrinthSearch(offset = 0) {
     ? (s.selectedLoader || null)
     : (ptype === "mod" && target && target.loader !== "vanilla" ? target.loader : null);
   try {
-    const shouldPin = (ptype === "mod" || ptype === "datapack") && offset === 0;
+    const shouldPin = (ptype === "mod" || ptype === "datapack") && offset === 0 && !(s.query || "").trim();
     const [res, pinned] = await Promise.all([
       invoke("search_modrinth", {
         query: s.query,
@@ -3731,6 +3763,7 @@ async function runModrinthSearch(offset = 0) {
       }),
       shouldPin ? fetchPinnedModrinthHits() : Promise.resolve([])
     ]);
+    if (mySeq !== mrSearchSeq) return;
     if (shouldPin && pinned.length > 0 && res && Array.isArray(res.hits)) {
       const pinnedIds = new Set(pinned.map((p) => p.projectId));
       const pinnedSlugs = new Set(pinned.map((p) => p.slug));
@@ -3739,9 +3772,9 @@ async function runModrinthSearch(offset = 0) {
     }
     s.results = res;
   } catch (err) {
-    toast(String(err), "error");
+    if (mySeq === mrSearchSeq) toast(String(err), "error");
   } finally {
-    s.loading = false;
+    if (mySeq === mrSearchSeq) s.loading = false;
   }
 }
 
