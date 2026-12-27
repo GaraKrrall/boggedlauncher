@@ -1,7 +1,6 @@
 import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
 import { SkinViewer3D, createDefaultSkinDataUrl, createBoggedCapeDataUrl, renderSkinPreview3D } from "../skin3d.js";
-import { getDefaultSkins } from "./wardrobe-defaults.js";
 import { state, activeAccount, appActions } from "../core/state.js";
 import { t, esc, toast } from "../core/utils.js";
 import { openModalSimple, closeModal } from "../core/modal.js";
@@ -32,51 +31,35 @@ function renderWardrobeSectionsHtml() {
   const q = (wf.query || "").trim().toLowerCase();
 
   const savedSkins = (state.store.skins || []).filter((s) => !q || s.name.toLowerCase().includes(q));
-  const defaultSkins = getDefaultSkins().filter((s) => !q || s.name.toLowerCase().includes(q));
   const allCapes = getAllCapes(acc).filter((c) => !q || (c.alias || "").toLowerCase().includes(q));
 
   const savedCollapsed = Boolean(wf.collapsed?.saved);
-  const defaultsCollapsed = Boolean(wf.collapsed?.defaults);
   const capesCollapsed = Boolean(wf.collapsed?.capes);
-
-  const renderSkinCard = (sk, isDefault = false) => {
-    const active = state.selectedSkinId === sk.id;
-    return `
-      <div class="wd-skin-card ${active ? "active" : ""}" data-select-skin="${esc(sk.id)}" data-skin-default="${isDefault ? "1" : "0"}" title="${esc(sk.name)}">
-        ${active ? `<span class="wd-check-badge">${ICONS.check}</span>` : ""}
-        ${!isDefault ? `<button type="button" class="wd-del-btn" data-del-skin="${esc(sk.id)}" title="${t("delete")}">${ICONS.trash}</button>` : ""}
-        <div class="wd-skin-thumb">
-          <img data-wd-thumb="${esc(sk.id)}" data-wd-slim="${sk.variant === "slim" ? "1" : "0"}" src="${esc(sk.avatarDataUrl || sk.dataUrl)}" alt="${esc(sk.name)}">
-        </div>
-        <div class="wd-skin-name">${esc(sk.name)}</div>
-      </div>
-    `;
-  };
 
   return `
     <section class="wd-section">
       <button type="button" class="wd-sec-head" data-wd-toggle="saved">
         ${savedCollapsed ? ICONS.chevronRight : ICONS.chevronUp}
         <span>${t("savedSkins")}</span>
-        <span class="wd-sec-count">${savedSkins.length}</span>
       </button>
       ${savedCollapsed ? "" : (
         savedSkins.length === 0
           ? `<div class="wd-empty-inline">${t("noSkinsHint")}</div>`
-          : `<div class="wd-skin-grid">${savedSkins.map((sk) => renderSkinCard(sk, false)).join("")}</div>`
+          : `<div class="wd-skin-grid">
+              ${savedSkins.map((sk) => {
+                const active = state.selectedSkinId === sk.id;
+                return `
+                  <div class="wd-skin-card ${active ? "active" : ""}" data-select-skin="${esc(sk.id)}" title="${esc(sk.name)}">
+                    ${active ? `<span class="wd-check-badge">${ICONS.check}</span>` : ""}
+                    <button type="button" class="wd-del-btn" data-del-skin="${esc(sk.id)}" title="${t("delete")}">${ICONS.trash}</button>
+                    <div class="wd-skin-thumb">
+                      <img data-wd-thumb="${esc(sk.id)}" data-wd-slim="${sk.variant === "slim" ? "1" : "0"}" src="${esc(sk.avatarDataUrl || sk.dataUrl)}" alt="${esc(sk.name)}">
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>`
       )}
-    </section>
-
-    <section class="wd-section">
-      <button type="button" class="wd-sec-head" data-wd-toggle="defaults">
-        ${defaultsCollapsed ? ICONS.chevronRight : ICONS.chevronUp}
-        <span>${t("defaultSkins")}</span>
-      </button>
-      ${defaultsCollapsed ? "" : `
-        <div class="wd-skin-grid">
-          ${defaultSkins.map((sk) => renderSkinCard(sk, true)).join("")}
-        </div>
-      `}
     </section>
 
     <section class="wd-section">
@@ -84,7 +67,6 @@ function renderWardrobeSectionsHtml() {
         <button type="button" class="wd-sec-head" data-wd-toggle="capes">
           ${capesCollapsed ? ICONS.chevronRight : ICONS.chevronUp}
           <span>${t("capesSection")}</span>
-          <span class="wd-sec-count">${allCapes.length}</span>
         </button>
         <div class="wd-sec-actions">
           <button type="button" id="btn-upload-cape" class="btn" style="height:30px;padding:0 11px;font-size:12px;">${ICONS.plus}<span>${t("uploadCape")}</span></button>
@@ -96,7 +78,7 @@ function renderWardrobeSectionsHtml() {
           ? `<div class="wd-empty-inline">${t("noCapesHint")}</div>`
           : `<div class="wd-cape-grid">
               ${allCapes.map((c) => `
-                <div class="wd-cape-card ${c.state === "ACTIVE" ? "active" : ""}" data-select-cape="${esc(c.id)}" data-cape-local="${c.local ? "1" : "0"}" data-cape-url="${esc(c.url)}">
+                <div class="wd-cape-card ${c.state === "ACTIVE" ? "active" : ""}" data-select-cape="${esc(c.id)}" data-cape-local="${c.local ? "1" : "0"}" data-cape-url="${esc(c.url)}" title="${esc(c.alias)}">
                   ${c.state === "ACTIVE" ? `<span class="wd-check-badge">${ICONS.check}</span>` : ""}
                   <div class="cape-preview"><canvas data-cape-canvas="${esc(c.url)}" width="40" height="64"></canvas></div>
                   <div class="wd-skin-name">${esc(c.alias)}</div>
@@ -116,7 +98,7 @@ export function renderWardrobePage() {
   return `
     <div class="wd-page">
       <div class="wd-topbar">
-        <h1 class="wd-title">${t("skinSelectorTitle")}</h1>
+        <h1 class="wd-title">${t("navWardrobe")}</h1>
         <div class="wd-topbar-right">
           <div class="wd-search-wrap">
             ${ICONS.search}
@@ -156,7 +138,6 @@ export function renderWardrobePage() {
 function hydrateWardrobeThumbnails() {
   const skinLookup = new Map();
   for (const sk of state.store.skins || []) skinLookup.set(sk.id, sk);
-  for (const sk of getDefaultSkins()) skinLookup.set(sk.id, sk);
 
   document.querySelectorAll("[data-wd-thumb]").forEach((img) => {
     const id = img.dataset.wdThumb;
@@ -212,17 +193,13 @@ function bindWardrobeSectionEvents() {
     el.addEventListener("click", (e) => {
       if (e.target.closest("[data-del-skin]")) return;
       const id = el.dataset.selectSkin;
-      const isDef = el.dataset.skinDefault === "1";
-      const sk = isDef
-        ? getDefaultSkins().find((s) => s.id === id)
-        : (state.store.skins || []).find((s) => s.id === id);
+      const sk = (state.store.skins || []).find((s) => s.id === id);
       if (!sk) return;
 
       state.selectedSkinId = sk.id;
       state.previewSkinUrl = sk.dataUrl;
       state.previewSlim = sk.variant === "slim";
 
-      // Update 3D preview live without destroying the WebGL context.
       state.skinViewer?.setSlim(state.previewSlim);
       state.skinViewer?.setSkin(sk.dataUrl);
       const slimBtn = document.getElementById("btn-vw-slim");
@@ -348,7 +325,8 @@ export async function bindWardrobeEvents() {
     state.skinViewer = new SkinViewer3D(canvas, {
       walk: state.viewerWalk,
       outer: state.viewerOuter,
-      slim: state.previewSlim
+      slim: state.previewSlim,
+      zoom: 78
     });
 
     let skinSrc = state.previewSkinUrl;

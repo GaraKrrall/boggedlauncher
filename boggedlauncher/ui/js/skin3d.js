@@ -9,7 +9,7 @@ export function createDefaultSkinDataUrl() {
     ctx.fillRect(x, y, w, h);
   };
 
-  // Head (Steve)
+  // Head
   fill(8, 0, 8, 8, "#3e2a1f");
   fill(16, 0, 8, 8, "#b78865");
   fill(0, 8, 8, 8, "#c59674");
@@ -30,11 +30,10 @@ export function createDefaultSkinDataUrl() {
   fill(10, 15, 1, 1, "#6f4431");
   fill(13, 15, 1, 1, "#6f4431");
 
-  // Torso (cyan shirt)
+  // Torso
   fill(16, 16, 24, 16, "#16a6a8");
   fill(20, 20, 8, 12, "#19b5b8");
   fill(22, 20, 4, 1, "#c99a78");
-  fill(20, 31, 8, 1, "#128c8e");
 
   // Arms
   fill(40, 16, 16, 16, "#c99a78");
@@ -42,7 +41,7 @@ export function createDefaultSkinDataUrl() {
   fill(32, 48, 16, 16, "#c99a78");
   fill(32, 48, 16, 8, "#16a6a8");
 
-  // Legs (indigo jeans + dark shoes)
+  // Legs
   fill(0, 16, 16, 16, "#3a3899");
   fill(0, 29, 16, 3, "#585858");
   fill(16, 48, 16, 16, "#3a3899");
@@ -73,7 +72,6 @@ export function createBoggedCapeDataUrl() {
   return c.toDataURL("image/png");
 }
 
-// Normalizes legacy 64x32 skins onto a 64x64 canvas so left limbs always render.
 function normalizeSkinImageToCanvas(img) {
   const w = img.naturalWidth || img.width || 64;
   const h = img.naturalHeight || img.height || 64;
@@ -92,14 +90,12 @@ function normalizeSkinImageToCanvas(img) {
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
       ctx.restore();
     };
-    // Right leg -> Left leg
     copyFlipped(4, 16, 4, 4, 20, 48);
     copyFlipped(8, 16, 4, 4, 24, 48);
     copyFlipped(0, 20, 4, 12, 24, 52);
     copyFlipped(4, 20, 4, 12, 20, 52);
     copyFlipped(8, 20, 4, 12, 16, 52);
     copyFlipped(12, 20, 4, 12, 28, 52);
-    // Right arm -> Left arm
     copyFlipped(44, 16, 4, 4, 36, 48);
     copyFlipped(48, 16, 4, 4, 40, 48);
     copyFlipped(40, 20, 4, 12, 40, 52);
@@ -139,12 +135,12 @@ void main() {
   vec4 c = texture2D(uTex, vUv);
   if (c.a < uAlphaCutoff) discard;
   vec3 n = normalize(vNormal);
-  vec3 keyLight = normalize(vec3(0.35, 0.72, 0.70));
-  vec3 fillLight = normalize(vec3(-0.55, 0.25, -0.50));
+  vec3 keyLight = normalize(vec3(0.32, 0.72, 0.68));
+  vec3 fillLight = normalize(vec3(-0.45, 0.25, -0.55));
   float diff = max(dot(n, keyLight), 0.0);
-  float fill = max(dot(n, fillLight), 0.0) * 0.18;
-  float light = 0.68 + diff * 0.32 + fill;
-  gl_FragColor = vec4(c.rgb * light, c.a);
+  float fill = max(dot(n, fillLight), 0.0) * 0.14;
+  float light = 0.78 + diff * 0.22 + fill;
+  gl_FragColor = vec4(min(c.rgb * light, vec3(1.0)), c.a);
 }
 `;
 
@@ -193,35 +189,38 @@ function mat4RotY(a) {
   return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]);
 }
 
+// Builds a box with strict counter-clockwise (CCW) outward face winding and exact Minecraft UV layout.
 function buildBoxGeometry(w, h, d, u, v, tw, th, inflate = 0) {
   const x0 = -w / 2 - inflate, x1 = w / 2 + inflate;
   const y0 = -h / 2 - inflate, y1 = h / 2 + inflate;
   const z0 = -d / 2 - inflate, z1 = d / 2 + inflate;
-  // Slight half-texel inset prevents UV bleeding across adjacent skin regions.
   const eps = 0.0005;
-  const uvRect = (px, py, pw, ph) => [
+  // Returns [TL, BL, BR, TR] matching CCW quad vertex order.
+  const uvQuad = (px, py, pw, ph) => [
     [(px + eps) / tw, (py + eps) / th],
-    [(px + pw - eps) / tw, (py + eps) / th],
+    [(px + eps) / tw, (py + ph - eps) / th],
     [(px + pw - eps) / tw, (py + ph - eps) / th],
-    [(px + eps) / tw, (py + ph - eps) / th]
+    [(px + pw - eps) / tw, (py + eps) / th]
   ];
-  const frontT = uvRect(u + d, v + d, w, h);
-  const backT = uvRect(u + d + w + d, v + d, w, h);
-  const leftT = uvRect(u + d + w, v + d, d, h);
-  const rightT = uvRect(u, v + d, d, h);
-  const topT = uvRect(u + d, v, w, d);
-  const botR = uvRect(u + d + w, v, w, d);
-  // Bottom face V runs back-to-front in Minecraft's box UV layout.
-  const botT = [botR[3], botR[2], botR[1], botR[0]];
+  const botRaw = uvQuad(u + d + w, v, w, d);
+  // Flip V on bottom face so front edge aligns with +Z.
+  const botT = [botRaw[1], botRaw[0], botRaw[3], botRaw[2]];
 
   const faces = [
-    { n: [0, 0, 1],  p: [[x0, y1, z1], [x1, y1, z1], [x1, y0, z1], [x0, y0, z1]], t: frontT },
-    { n: [0, 0, -1], p: [[x1, y1, z0], [x0, y1, z0], [x0, y0, z0], [x1, y0, z0]], t: backT },
-    { n: [1, 0, 0],  p: [[x1, y1, z1], [x1, y1, z0], [x1, y0, z0], [x1, y0, z1]], t: leftT },
-    { n: [-1, 0, 0], p: [[x0, y1, z0], [x0, y1, z1], [x0, y0, z1], [x0, y0, z0]], t: rightT },
-    { n: [0, 1, 0],  p: [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], t: topT },
-    { n: [0, -1, 0], p: [[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]], t: botT }
+    // Front (+Z)
+    { n: [0, 0, 1],  p: [[x0, y1, z1], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1]], t: uvQuad(u + d, v + d, w, h) },
+    // Back (-Z)
+    { n: [0, 0, -1], p: [[x1, y1, z0], [x1, y0, z0], [x0, y0, z0], [x0, y1, z0]], t: uvQuad(u + d + w + d, v + d, w, h) },
+    // Left (+X)
+    { n: [1, 0, 0],  p: [[x1, y1, z1], [x1, y0, z1], [x1, y0, z0], [x1, y1, z0]], t: uvQuad(u + d + w, v + d, d, h) },
+    // Right (-X)
+    { n: [-1, 0, 0], p: [[x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1]], t: uvQuad(u, v + d, d, h) },
+    // Top (+Y)
+    { n: [0, 1, 0],  p: [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]], t: uvQuad(u + d, v, w, d) },
+    // Bottom (-Y)
+    { n: [0, -1, 0], p: [[x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1]], t: botT }
   ];
+
   const pos = [], tex = [], nrm = [];
   for (const f of faces) {
     for (const i of [0, 1, 2, 0, 2, 3]) {
@@ -242,11 +241,11 @@ export class SkinViewer3D {
   constructor(canvas, opts = {}) {
     this.canvas = canvas;
     this.gl = canvas.getContext("webgl", { alpha: true, antialias: true, preserveDrawingBuffer: Boolean(opts.preserveDrawingBuffer) });
-    this.yaw = opts.yaw ?? -0.34;
+    this.yaw = opts.yaw ?? -0.35;
     this.targetYaw = this.yaw;
-    this.pitch = opts.pitch ?? 0.1;
+    this.pitch = opts.pitch ?? 0.08;
     this.targetPitch = this.pitch;
-    this.zoom = opts.zoom ?? 43;
+    this.zoom = opts.zoom ?? 78;
     this.targetZoom = this.zoom;
     this.walk = opts.walk ?? true;
     this.outer = opts.outer ?? true;
@@ -379,13 +378,13 @@ export class SkinViewer3D {
   }
 
   flipView() {
-    this.targetYaw = this.targetYaw > 1.2 ? -0.34 : Math.PI - 0.34;
+    this.targetYaw = this.targetYaw > 1.2 ? -0.35 : Math.PI - 0.35;
   }
 
   resetView() {
-    this.targetYaw = -0.34;
-    this.targetPitch = 0.1;
-    this.targetZoom = 43;
+    this.targetYaw = -0.35;
+    this.targetPitch = 0.08;
+    this.targetZoom = 78;
   }
 
   uploadMesh(geo) {
@@ -421,15 +420,15 @@ export class SkinViewer3D {
       head: this.uploadMesh(buildBoxGeometry(8, 8, 8, 0, 0, 64, 64, 0)),
       hat: this.uploadMesh(buildBoxGeometry(8, 8, 8, 32, 0, 64, 64, 0.5)),
       body: this.uploadMesh(buildBoxGeometry(8, 12, 4, 16, 16, 64, 64, 0)),
-      jacket: this.uploadMesh(buildBoxGeometry(8, 12, 4, 16, 32, 64, 64, 0.28)),
+      jacket: this.uploadMesh(buildBoxGeometry(8, 12, 4, 16, 32, 64, 64, 0.25)),
       rArm: this.uploadMesh(buildBoxGeometry(aw, 12, 4, 40, 16, 64, 64, 0)),
-      rSleeve: this.uploadMesh(buildBoxGeometry(aw, 12, 4, 40, 32, 64, 64, 0.28)),
+      rSleeve: this.uploadMesh(buildBoxGeometry(aw, 12, 4, 40, 32, 64, 64, 0.25)),
       lArm: this.uploadMesh(buildBoxGeometry(aw, 12, 4, 32, 48, 64, 64, 0)),
-      lSleeve: this.uploadMesh(buildBoxGeometry(aw, 12, 4, 48, 48, 64, 64, 0.28)),
+      lSleeve: this.uploadMesh(buildBoxGeometry(aw, 12, 4, 48, 48, 64, 64, 0.25)),
       rLeg: this.uploadMesh(buildBoxGeometry(4, 12, 4, 0, 16, 64, 64, 0)),
-      rPant: this.uploadMesh(buildBoxGeometry(4, 12, 4, 0, 32, 64, 64, 0.28)),
+      rPant: this.uploadMesh(buildBoxGeometry(4, 12, 4, 0, 32, 64, 64, 0.25)),
       lLeg: this.uploadMesh(buildBoxGeometry(4, 12, 4, 16, 48, 64, 64, 0)),
-      lPant: this.uploadMesh(buildBoxGeometry(4, 12, 4, 0, 48, 64, 64, 0.28)),
+      lPant: this.uploadMesh(buildBoxGeometry(4, 12, 4, 0, 48, 64, 64, 0.25)),
       cape: this.uploadMesh(buildBoxGeometry(10, 16, 1, 0, 0, 64, 32, 0))
     };
   }
@@ -469,7 +468,7 @@ export class SkinViewer3D {
     this.onUp = () => { this.dragging = false; };
     this.onWheel = (e) => {
       e.preventDefault();
-      this.targetZoom = Math.max(24, Math.min(68, this.targetZoom + e.deltaY * 0.03));
+      this.targetZoom = Math.max(48, Math.min(120, this.targetZoom + e.deltaY * 0.05));
     };
     this.onDblClick = () => this.resetView();
     this.onContextLost = (e) => {
@@ -509,9 +508,9 @@ export class SkinViewer3D {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    const proj = mat4Perspective(0.62, w / h, 0.1, 200);
+    const proj = mat4Perspective(0.5, w / h, 0.1, 300);
     const view = mat4Mul(
-      mat4Translate(0, 0.5, -this.zoom),
+      mat4Translate(0, 0, -this.zoom),
       mat4Mul(mat4RotX(this.pitch), mat4RotY(this.yaw))
     );
     gl.uniformMatrix4fv(this.uProj, false, proj);
@@ -519,19 +518,20 @@ export class SkinViewer3D {
     gl.uniform1i(this.uTex, 0);
 
     const t = this.animate ? (this.walk ? this.time * 2.2 : this.time * 0.65) : 0;
-    const swing = this.animate ? (this.walk ? Math.sin(t) * 0.45 : Math.sin(t) * 0.04) : 0.06;
+    const swing = this.animate ? (this.walk ? Math.sin(t) * 0.42 : Math.sin(t) * 0.03) : 0.0;
     const armOff = this.slim ? 5.5 : 6.0;
 
-    const headM = mat4Mul(mat4Translate(0, 12, 0), mat4RotY(this.animate ? Math.sin(this.time * 0.7) * 0.08 : 0));
+    const headM = mat4Mul(mat4Translate(0, 12, 0), mat4RotY(this.animate ? Math.sin(this.time * 0.7) * 0.06 : 0));
     const bodyM = mat4Translate(0, 2, 0);
     const rArmM = mat4Mul(mat4Translate(-armOff, 8, 0), mat4Mul(mat4RotX(swing), mat4Translate(0, -6, 0)));
     const lArmM = mat4Mul(mat4Translate(armOff, 8, 0), mat4Mul(mat4RotX(-swing), mat4Translate(0, -6, 0)));
     const rLegM = mat4Mul(mat4Translate(-2, -4, 0), mat4Mul(mat4RotX(-swing * 0.85), mat4Translate(0, -6, 0)));
     const lLegM = mat4Mul(mat4Translate(2, -4, 0), mat4Mul(mat4RotX(swing * 0.85), mat4Translate(0, -6, 0)));
 
-    // Pass 1: Solid inner body parts (backface-culled, opaque depth writes).
+    // Pass 1: Solid inner body parts (CCW front faces, backface culled).
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
+    gl.frontFace(gl.CCW);
     gl.depthMask(true);
     gl.uniform1f(this.uAlphaCutoff, 0.01);
 
@@ -551,7 +551,7 @@ export class SkinViewer3D {
       this.drawPart(this.meshes.cape, capeM, this.capeTex);
     }
 
-    // Pass 2: Outer overlay layers (double-sided so inside of hats/sleeves renders cleanly).
+    // Pass 2: Outer overlay layers (double-sided so inner faces of hats/sleeves show properly).
     if (this.outer) {
       gl.disable(gl.CULL_FACE);
       gl.uniform1f(this.uAlphaCutoff, 0.1);
@@ -607,7 +607,6 @@ export class SkinViewer3D {
   }
 }
 
-// Shared offscreen WebGL renderer for crisp 3D full-body skin card thumbnails.
 let thumbRenderer = null;
 let thumbQueue = Promise.resolve();
 const thumbCache = new Map();
@@ -615,15 +614,15 @@ const thumbCache = new Map();
 function getThumbRenderer() {
   if (thumbRenderer && !thumbRenderer.disposed) return thumbRenderer;
   const c = document.createElement("canvas");
-  c.width = 180;
-  c.height = 240;
+  c.width = 200;
+  c.height = 260;
   thumbRenderer = new SkinViewer3D(c, {
     interactive: false,
     animate: false,
     preserveDrawingBuffer: true,
-    yaw: -0.32,
-    pitch: 0.08,
-    zoom: 44,
+    yaw: -0.35,
+    pitch: 0.06,
+    zoom: 76,
     walk: false,
     outer: true,
     showCape: false
