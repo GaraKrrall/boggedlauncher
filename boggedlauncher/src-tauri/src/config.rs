@@ -489,3 +489,41 @@ pub fn apply_no_window_tokio(cmd: &mut tokio::process::Command) {
     }
     let _ = cmd;
 }
+
+pub fn open_path_in_os(path: &Path) -> LResult<()> {
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        cmd.arg(path);
+        cmd.spawn()?;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        open::that(path).map_err(|e| crate::error::LauncherError::Message(e.to_string()))
+    }
+}
+
+pub fn open_url_in_os(url: &str) -> LResult<()> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("minecraft://"))
+    {
+        return Err(crate::error::LauncherError::Message(
+            "Unsupported URL scheme.".to_string(),
+        ));
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("rundll32.exe");
+        cmd.args(["url.dll,FileProtocolHandler", trimmed]);
+        apply_no_window(&mut cmd);
+        cmd.spawn()?;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        open::that(trimmed).map_err(|e| crate::error::LauncherError::Message(e.to_string()))
+    }
+}

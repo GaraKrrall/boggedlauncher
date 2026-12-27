@@ -21,7 +21,7 @@ pub fn create_instance(
 ) -> LResult<InstanceConfig> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        return Err(LauncherError::Message("Ornek adi bos olamaz.".to_string()));
+        return Err(LauncherError::Message("Instance name cannot be empty.".to_string()));
     }
     let slug = unique_slug(&state.instances_dir(), trimmed);
     let inst_dir = state.instance_dir(&slug);
@@ -76,7 +76,7 @@ pub fn update_instance(state: &AppState, updated: InstanceConfig) -> LResult<Ins
         .instances
         .iter()
         .position(|i| i.id == updated.id)
-        .ok_or_else(|| LauncherError::Message("Ornek bulunamadi.".to_string()))?;
+        .ok_or_else(|| LauncherError::Message("Instance not found.".to_string()))?;
     store.instances[idx] = updated.clone();
     drop(store);
     state.save_store()?;
@@ -85,7 +85,7 @@ pub fn update_instance(state: &AppState, updated: InstanceConfig) -> LResult<Ins
 
 pub fn duplicate_instance(state: &AppState, instance_id: &str) -> LResult<InstanceConfig> {
     let source = get_instance(state, instance_id)?;
-    let new_name = format!("{} Kopya", source.name);
+    let new_name = format!("{} Copy", source.name);
     let new_slug = unique_slug(&state.instances_dir(), &new_name);
     let src_dir = state.instance_dir(&source.slug);
     let dst_dir = state.instance_dir(&new_slug);
@@ -134,7 +134,7 @@ pub fn get_instance(state: &AppState, instance_id: &str) -> LResult<InstanceConf
         .iter()
         .find(|i| i.id == instance_id)
         .cloned()
-        .ok_or_else(|| LauncherError::Message("Ornek bulunamadi.".to_string()))
+        .ok_or_else(|| LauncherError::Message("Instance not found.".to_string()))
 }
 
 pub fn list_installed_mods(state: &AppState, instance_id: &str) -> LResult<Vec<InstalledMod>> {
@@ -184,7 +184,7 @@ pub fn toggle_mod(state: &AppState, instance_id: &str, filename: &str) -> LResul
     let mods_dir = state.instance_dir(&inst.slug).join("mods");
     let src = mods_dir.join(filename);
     if !src.exists() {
-        return Err(LauncherError::Message("Mod dosyasi bulunamadi.".to_string()));
+        return Err(LauncherError::Message("Mod file not found.".to_string()));
     }
     let (dst, now_enabled) = if filename.ends_with(".disabled") {
         (mods_dir.join(filename.trim_end_matches(".disabled")), true)
@@ -218,9 +218,9 @@ pub fn install_local_mod_jar(state: &AppState, instance_id: &str, src_path: &Pat
     let file_name = src_path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| LauncherError::Message("Gecersiz dosya adi.".to_string()))?;
+        .ok_or_else(|| LauncherError::Message("Invalid file name.".to_string()))?;
     if !file_name.ends_with(".jar") {
-        return Err(LauncherError::Message("Sadece .jar dosyalari mod olarak eklenebilir.".to_string()));
+        return Err(LauncherError::Message("Only .jar files can be added as mods.".to_string()));
     }
     let mods_dir = state.instance_dir(&inst.slug).join("mods");
     fs::create_dir_all(&mods_dir)?;

@@ -182,7 +182,7 @@ fn add_dir_to_zip(
 
 pub fn inspect_modpack(path: &Path) -> LResult<ModpackPreview> {
     if !path.exists() {
-        return Err(LauncherError::Message("Dosya bulunamadi.".to_string()));
+        return Err(LauncherError::Message("File not found.".to_string()));
     }
     let file_size = fs::metadata(path)?.len();
     let file = File::open(path)?;
@@ -237,7 +237,7 @@ pub fn inspect_modpack(path: &Path) -> LResult<ModpackPreview> {
     }
 
     Err(LauncherError::Message(
-        "Gecersiz modpack dosyasi. bogged.manifest.json veya modrinth.index.json bulunamadi.".to_string(),
+        "Invalid modpack archive. Neither bogged.manifest.json nor modrinth.index.json was found.".to_string(),
     ))
 }
 

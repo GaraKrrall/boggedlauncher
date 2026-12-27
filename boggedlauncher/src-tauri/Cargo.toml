@@ -29,7 +29,6 @@ chrono = { version = "0.4", features = ["serde"] }
 dirs = "5"
 sysinfo = "0.32"
 rfd = "0.15"
-open = "5"
 base64 = "0.22"
 semver = "1"
 thiserror = "2"
@@ -37,6 +36,9 @@ parking_lot = "0.12"
 image = { version = "0.25", default-features = false, features = ["png"] }
 regex = "1"
 urlencoding = "2"
+
+[target.'cfg(not(windows))'.dependencies]
+open = "5"
 
 [profile.release]
 codegen-units = 1

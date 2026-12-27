@@ -116,7 +116,7 @@ pub async fn resolve_and_install_loader(
                 .map(|v| v.version.clone())
                 .ok_or_else(|| {
                     LauncherError::Message(format!(
-                        "{} icin {} surumu bulunamadi.",
+                        "No {} version found for Minecraft {}.",
                         loader.display_name(),
                         mc_version
                     ))
@@ -129,7 +129,7 @@ pub async fn resolve_and_install_loader(
         ProgressEvent {
             instance_id: instance_id.clone(),
             stage: "loader".to_string(),
-            label: format!("{} {} hazirlaniyor...", loader.display_name(), chosen_ver),
+            label: format!("Preparing {} {}...", loader.display_name(), chosen_ver),
             current: 0,
             total: 100,
             percent: 10.0,
@@ -201,7 +201,7 @@ pub async fn resolve_and_install_loader(
             run_java_installer(java_exe, &installer_path, &state.mc_root()).await?;
             let raw = fs::read_to_string(&profile_path).map_err(|_| {
                 LauncherError::Message(
-                    "NeoForge kurulumu tamamlandi ancak profil dosyasi olusturulamadi.".to_string(),
+                    "NeoForge installation completed but the profile file was not created.".to_string(),
                 )
             })?;
             Ok(Some(serde_json::from_str(&raw)?))
@@ -236,7 +236,7 @@ pub async fn resolve_and_install_loader(
                 })
                 .ok_or_else(|| {
                     LauncherError::Message(
-                        "Forge kurulumu tamamlandi ancak profil dosyasi bulunamadi.".to_string(),
+                        "Forge installation completed but the profile file was not found.".to_string(),
                     )
                 })?;
             let raw = fs::read_to_string(&found)?;
@@ -276,7 +276,7 @@ async fn run_java_installer(java_exe: &Path, installer_jar: &Path, mc_root: &Pat
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         return Err(LauncherError::Message(format!(
-            "Loader kurulumu basarisiz oldu: {} {}",
+            "Loader installation failed: {} {}",
             stderr.trim(),
             stdout.lines().last().unwrap_or("")
         )));

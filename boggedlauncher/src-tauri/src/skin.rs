@@ -26,7 +26,7 @@ pub fn normalize_skin_bytes(raw: &[u8]) -> LResult<Vec<u8>> {
         convert_legacy_64x32(&img.to_rgba8())
     } else {
         return Err(LauncherError::Message(
-            "Gecersiz skin boyutu. 64x64 veya 64x32 PNG yukleyin.".to_string(),
+            "Invalid skin dimensions. Please upload a 64x64 or 64x32 PNG.".to_string(),
         ));
     };
     encode_png(&DynamicImage::ImageRgba8(rgba))
@@ -158,7 +158,7 @@ pub fn add_cape_to_library(state: &AppState, name: String, file_path: &Path) -> 
     let (w, h) = img.dimensions();
     if w < 16 || h < 16 {
         return Err(LauncherError::Message(
-            "Gecersiz pelerin boyutu. 64x32 PNG onerilir.".to_string(),
+            "Invalid cape dimensions. A 64x32 PNG is recommended.".to_string(),
         ));
     }
     let normalized = encode_png(&img)?;
@@ -170,7 +170,7 @@ pub fn add_cape_to_library(state: &AppState, name: String, file_path: &Path) -> 
     let entry = CapeEntry {
         id,
         name: if name.trim().is_empty() {
-            "Ozel Pelerin".to_string()
+            "Custom Cape".to_string()
         } else {
             name.trim().to_string()
         },
@@ -204,13 +204,13 @@ pub async fn apply_skin_for_active(state: &AppState, skin_id: &str, variant: &st
         .iter()
         .find(|s| s.id == skin_id)
         .cloned()
-        .ok_or_else(|| LauncherError::Message("Skin bulunamadi".to_string()))?;
+        .ok_or_else(|| LauncherError::Message("Skin not found.".to_string()))?;
     let active_id = state
         .store
         .lock()
         .active_account_id
         .clone()
-        .ok_or_else(|| LauncherError::Message("Aktif hesap secili degil".to_string()))?;
+        .ok_or_else(|| LauncherError::Message("No active account selected.".to_string()))?;
     let account = state
         .store
         .lock()
@@ -218,7 +218,7 @@ pub async fn apply_skin_for_active(state: &AppState, skin_id: &str, variant: &st
         .iter()
         .find(|a| a.id == active_id)
         .cloned()
-        .ok_or_else(|| LauncherError::Message("Hesap bulunamadi".to_string()))?;
+        .ok_or_else(|| LauncherError::Message("Account not found.".to_string()))?;
 
     let v = if variant == "slim" { "slim" } else { "classic" };
     let png_bytes = fs::read(&skin.file_path)?;
@@ -241,7 +241,7 @@ pub async fn apply_skin_for_active(state: &AppState, skin_id: &str, variant: &st
             let status = res.status();
             let text = res.text().await.unwrap_or_default();
             return Err(LauncherError::Message(format!(
-                "Mojang skin yukleme basarisiz ({status}): {text}"
+                "Mojang skin upload failed ({status}): {text}"
             )));
         }
         let profile: serde_json::Value = res.json().await?;
@@ -255,7 +255,7 @@ pub async fn apply_skin_for_active(state: &AppState, skin_id: &str, variant: &st
             .accounts
             .iter_mut()
             .find(|a| a.id == active_id)
-            .ok_or_else(|| LauncherError::Message("Hesap bulunamadi".to_string()))?;
+            .ok_or_else(|| LauncherError::Message("Account not found.".to_string()))?;
         acc.local_skin_path = Some(skin.file_path);
         acc.skin_variant = v.to_string();
         acc.avatar_data_url = Some(avatar);
@@ -271,7 +271,7 @@ pub async fn set_active_cape(state: &AppState, cape_id: Option<String>, is_local
         .lock()
         .active_account_id
         .clone()
-        .ok_or_else(|| LauncherError::Message("Aktif hesap secili degil".to_string()))?;
+        .ok_or_else(|| LauncherError::Message("No active account selected.".to_string()))?;
     let account = state
         .store
         .lock()
@@ -279,7 +279,7 @@ pub async fn set_active_cape(state: &AppState, cape_id: Option<String>, is_local
         .iter()
         .find(|a| a.id == active_id)
         .cloned()
-        .ok_or_else(|| LauncherError::Message("Hesap bulunamadi".to_string()))?;
+        .ok_or_else(|| LauncherError::Message("Account not found.".to_string()))?;
 
     if is_local || account.kind == AccountKind::Offline {
         let local_path = if let Some(cid) = &cape_id {
@@ -299,7 +299,7 @@ pub async fn set_active_cape(state: &AppState, cape_id: Option<String>, is_local
                 .accounts
                 .iter_mut()
                 .find(|a| a.id == active_id)
-                .ok_or_else(|| LauncherError::Message("Hesap bulunamadi".to_string()))?;
+                .ok_or_else(|| LauncherError::Message("Account not found.".to_string()))?;
             acc.local_cape_path = local_path;
             acc.active_cape_id = cape_id;
             acc.clone()
@@ -329,7 +329,7 @@ pub async fn set_active_cape(state: &AppState, cape_id: Option<String>, is_local
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
         return Err(LauncherError::Message(format!(
-            "Pelerin guncelleme basarisiz ({status}): {text}"
+            "Cape update failed ({status}): {text}"
         )));
     }
     let profile: serde_json::Value = res.json().await?;
@@ -349,7 +349,7 @@ pub fn update_account_from_profile(
         .accounts
         .iter_mut()
         .find(|a| a.id == account_id)
-        .ok_or_else(|| LauncherError::Message("Hesap bulunamadi".to_string()))?;
+        .ok_or_else(|| LauncherError::Message("Account not found.".to_string()))?;
 
     if let Some(name) = profile.get("name").and_then(|v| v.as_str()) {
         acc.username = name.to_string();
@@ -415,7 +415,7 @@ pub async fn fetch_texture_data_url(state: &AppState, target: &str) -> LResult<S
         let bytes = fs::read(path)?;
         return Ok(png_bytes_to_data_url(&bytes));
     }
-    Err(LauncherError::Message("Doku dosyasi bulunamadi".to_string()))
+    Err(LauncherError::Message("Texture file not found.".to_string()))
 }
 
 pub async fn refresh_remote_avatar(state: &AppState, url: &str) -> LResult<String> {

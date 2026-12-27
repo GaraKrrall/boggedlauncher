@@ -20,7 +20,7 @@ pub async fn fetch_version_manifest(state: &AppState) -> LResult<Vec<VersionSumm
             text
         }
         _ if cache_path.exists() => fs::read_to_string(&cache_path)?,
-        _ => return Err(LauncherError::Message("Mojang surum listesi alinamadi.".to_string())),
+        _ => return Err(LauncherError::Message("Failed to fetch Mojang version list.".to_string())),
     };
 
     let json: serde_json::Value = serde_json::from_str(&raw)?;
@@ -28,7 +28,7 @@ pub async fn fetch_version_manifest(state: &AppState) -> LResult<Vec<VersionSumm
     let arr = json
         .get("versions")
         .and_then(|v| v.as_array())
-        .ok_or_else(|| LauncherError::Message("Gecersiz Mojang manifest.".to_string()))?;
+        .ok_or_else(|| LauncherError::Message("Invalid Mojang version manifest.".to_string()))?;
 
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
@@ -67,7 +67,7 @@ pub async fn fetch_version_json(state: &AppState, version_id: &str) -> LResult<s
     let entry = manifest
         .into_iter()
         .find(|v| v.id == version_id)
-        .ok_or_else(|| LauncherError::Message(format!("Minecraft surumu bulunamadi: {version_id}")))?;
+        .ok_or_else(|| LauncherError::Message(format!("Minecraft version not found: {version_id}")))?;
     let raw = state.http.get(&entry.url).send().await?.text().await?;
     let parsed: serde_json::Value = serde_json::from_str(&raw)?;
     if let Some(parent) = local.parent() {
@@ -237,7 +237,7 @@ pub async fn download_file_verified(
         }
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
     }
-    Err(LauncherError::Message(format!("Indirme basarisiz: {last_err}")))
+    Err(LauncherError::Message(format!("Download failed: {last_err}")))
 }
 
 pub async fn download_batch(

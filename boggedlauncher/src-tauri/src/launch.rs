@@ -121,7 +121,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
                 ));
             }
             emit_stage(app, instance_id, "play", "Launching Minecraft Bedrock...", 100.0);
-            open::that("minecraft://").map_err(|e| {
+            crate::config::open_url_in_os("minecraft://").map_err(|e| {
                 LauncherError::Message(format!("Failed to launch Bedrock Edition: {e}"))
             })?;
             {
@@ -603,11 +603,11 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
                     state,
                     instance_id,
                     "INFO",
-                    format!("{n} oyun ici ayar ortak profile aktarildi ve diger orneklere esitlendi."),
+                    format!("Synced {n} in-game settings to the shared profile and other instances."),
                 );
             }
             Ok(_) => {}
-            Err(e) => emit_log(app, state, instance_id, "WARN", format!("Cikis ayar esitleme hatasi: {e}")),
+            Err(e) => emit_log(app, state, instance_id, "WARN", format!("Exit settings sync error: {e}")),
         }
     }
 

@@ -732,15 +732,28 @@ pub async fn pick_java_executable() -> LResult<Option<String>> {
 #[tauri::command]
 pub fn open_instance_folder(state: State<'_, AppState>, instance_id: String, subfolder: Option<String>) -> LResult<()> {
     let inst = crate::instance::get_instance(&state, &instance_id)?;
-    let mut path = state.instance_dir(&inst.slug);
+    let base = state.instance_dir(&inst.slug);
+    let mut path = base.clone();
     if let Some(sub) = subfolder {
-        path = path.join(sub);
+        let sub_path = std::path::Path::new(&sub);
+        if sub_path.is_absolute()
+            || sub_path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))
+        {
+            return Err(LauncherError::Message("Invalid subfolder path.".to_string()));
+        }
+        path = path.join(sub_path);
     }
-    let _ = std::fs::create_dir_all(&path);
-    open::that(path).map_err(|e| LauncherError::Message(e.to_string()))
+    std::fs::create_dir_all(&path)?;
+    crate::config::open_path_in_os(&path)
 }
 
 #[tauri::command]
 pub fn open_external_url(url: String) -> LResult<()> {
-    open::that(url).map_err(|e| LauncherError::Message(e.to_string()))
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err(LauncherError::Message("Only http and https URLs are allowed.".to_string()));
+    }
+    crate::config::open_url_in_os(trimmed)
 }

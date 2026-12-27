@@ -82,17 +82,6 @@ impl LoaderType {
             LoaderType::Bedrock => "Bedrock",
         }
     }
-
-    pub fn from_str_lossy(value: &str) -> Self {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "fabric" | "fabric-loader" => LoaderType::Fabric,
-            "quilt" | "quilt-loader" => LoaderType::Quilt,
-            "forge" => LoaderType::Forge,
-            "neoforge" => LoaderType::Neoforge,
-            "bedrock" => LoaderType::Bedrock,
-            _ => LoaderType::Vanilla,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

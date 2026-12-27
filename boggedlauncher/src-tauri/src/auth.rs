@@ -42,7 +42,12 @@ pub fn login_offline(state: &AppState, username: &str) -> LResult<Account> {
         let acc = {
             let mut store = state.store.lock();
             store.active_account_id = Some(id.clone());
-            store.accounts.iter().find(|a| a.id == id).cloned().unwrap()
+            store
+                .accounts
+                .iter()
+                .find(|a| a.id == id)
+                .cloned()
+                .ok_or_else(|| LauncherError::Message("Account not found.".to_string()))?
         };
         state.save_store()?;
         return Ok(acc);
@@ -289,7 +294,7 @@ async fn exchange_ms_token_for_minecraft(
         .await?;
     if !xbl_res.status().is_success() {
         return Err(LauncherError::Message(format!(
-            "Xbox Live girisi basarisiz: HTTP {}",
+            "Xbox Live sign-in failed: HTTP {}",
             xbl_res.status()
         )));
     }
@@ -321,10 +326,10 @@ async fn exchange_ms_token_for_minecraft(
     let xsts_json: serde_json::Value = xsts_res.json().await?;
     if let Some(xerr) = xsts_json.get("XErr").and_then(|v| v.as_u64()) {
         let msg = match xerr {
-            2148916233 => "Bu Microsoft hesabina bagli bir Xbox profili yok.",
-            2148916235 => "Xbox Live bulundugunuz bolgede kullanilamiyor.",
-            2148916238 => "Cocuk hesabi tespit edildi. Aile grubu onayi gerekiyor.",
-            _ => "XSTS yetkilendirme hatasi olustu.",
+            2148916233 => "This Microsoft account does not have an Xbox profile.",
+            2148916235 => "Xbox Live is not available in your region.",
+            2148916238 => "Child account detected. Family group approval is required.",
+            _ => "XSTS authorization failed.",
         };
         return Err(LauncherError::Message(msg.to_string()));
     }
@@ -348,7 +353,7 @@ async fn exchange_ms_token_for_minecraft(
         .await?;
     if !mc_res.status().is_success() {
         return Err(LauncherError::Message(format!(
-            "Minecraft oturum acma basarisiz: HTTP {}",
+            "Minecraft sign-in failed: HTTP {}",
             mc_res.status()
         )));
     }
@@ -381,7 +386,7 @@ async fn exchange_ms_token_for_minecraft(
         .unwrap_or(false);
     if !owns_mc {
         return Err(LauncherError::Message(
-            "Bu Microsoft hesabinda Minecraft: Java Edition lisansi bulunamadi.".to_string(),
+            "No Minecraft: Java Edition license found on this Microsoft account.".to_string(),
         ));
     }
 
