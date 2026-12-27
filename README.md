@@ -1,6 +1,6 @@
 <div align="center">
 
-![Bogged Launcher logo](./ui/assets/bogged-logo-dark.png)
+![Bogged Launcher logo](./boggedlauncher/ui/assets/bogged-logo-dark.png)
 
 A fast, lightweight, and modern Minecraft launcher built with **Rust** and **Tauri**.
 
