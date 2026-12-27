@@ -1,0 +1,505 @@
+import { invoke } from "../../api.js";
+import { ICONS } from "../../icons.js";
+import { state, activeInstance, saveModMetaCache, appActions } from "../../core/state.js";
+import { t, esc, fmtSize, toast } from "../../core/utils.js";
+
+let modIconFetchSeq = 0;
+let packIconFetchSeq = 0;
+
+export function cancelIconFetches() {
+  modIconFetchSeq++;
+  packIconFetchSeq++;
+}
+
+function packKindToMrType(kind) {
+  if (kind === "shaderpack") return "shader";
+  if (kind === "datapack") return "datapack";
+  return "resourcepack";
+}
+
+function packKindLabel(kind) {
+  if (kind === "shaderpack") return "Shader Pack";
+  if (kind === "datapack") return "Datapack";
+  return "Resource Pack";
+}
+
+export function getFilteredInstalledMods() {
+  const ic = state.ic;
+  const q = (ic.query || "").trim().toLowerCase();
+  const curInstId = activeInstance()?.id || "";
+  const rows = state.installedMods.filter((m) => {
+    if (ic.filter === "enabled" && !m.enabled) return false;
+    if (ic.filter === "disabled" && m.enabled) return false;
+    if (q) {
+      const meta = (m.projectId && state.modMetaCache[m.projectId]) || state.modMetaCache[`${curInstId}:${m.filename}`] || null;
+      if (!`${meta?.title || ""} ${m.displayName} ${m.filename}`.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
+  if (ic.sort === "size") rows.sort((a, b) => (b.size || 0) - (a.size || 0));
+  else if (ic.sort === "enabled") rows.sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.displayName.localeCompare(b.displayName));
+  else rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return rows;
+}
+
+export function getFilteredPacks() {
+  const ic = state.ic;
+  const kindMap = { resourcepacks: "resourcepack", datapacks: "datapack", shaders: "shaderpack" };
+  const activeKind = kindMap[state.subtab] || ic.packTab || "all";
+  const q = (ic.query || "").trim().toLowerCase();
+  const curInstId = activeInstance()?.id || "";
+  return state.packs.filter((p) => {
+    if (activeKind !== "all" && p.kind !== activeKind) return false;
+    if (q) {
+      const meta = state.modMetaCache[`${curInstId}:pack:${p.kind}:${p.filename}`] || null;
+      if (!`${meta?.title || ""} ${p.filename}`.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+export function renderInstalledModsRows(shown, remaining) {
+  if (shown.length === 0) {
+    return `<div class="empty-state" style="padding:36px 16px;">${t("noModsHint")}</div>`;
+  }
+  const curInstId = activeInstance()?.id || "";
+  return `
+    <div class="ic-head">
+      <span>${t("colProject")}</span>
+      <span>${t("colVersion")}</span>
+      <span style="text-align:right;">${t("colActions")}</span>
+    </div>
+    ${shown.map((m) => {
+    const meta = (m.projectId && state.modMetaCache[m.projectId]) || state.modMetaCache[`${curInstId}:${m.filename}`] || null;
+    const iconHtml = meta?.iconUrl
+      ? `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`
+      : ICONS.puzzle;
+    const titleText = meta?.title
+      ? ((m.projectId && m.displayName === m.projectId) || !m.projectId ? meta.title : m.displayName)
+      : m.displayName;
+    const subText = (m.projectId || meta?.projectId) ? "Modrinth" : t("localFile");
+    const pidResolved = m.projectId || meta?.projectId || "";
+    return `
+      <div class="ic-row ${m.enabled ? "" : "disabled"} ${pidResolved ? "is-clickable" : ""}" data-open-mod-pid="${esc(pidResolved)}" data-open-mod-name="${esc(titleText)}" data-open-mod-file="${esc(m.filename)}">
+        <div class="ic-proj">
+          <div class="ic-icon" data-mod-icon="${esc(m.projectId || "")}" data-mod-file="${esc(m.filename)}">${iconHtml}</div>
+          <div style="min-width:0;">
+            <div class="ic-title" data-mod-title="${esc(m.projectId || "")}" data-mod-file-title="${esc(m.filename)}">${esc(titleText)}</div>
+            <div class="ic-sub" data-mod-file-sub="${esc(m.filename)}">${subText}</div>
+          </div>
+        </div>
+        <div class="ic-ver">
+          <div class="ic-ver-main">${fmtSize(m.size)}</div>
+          <div class="ic-ver-file">${esc(m.filename)}</div>
+        </div>
+        <div class="ic-actions">
+          <div class="switch ${m.enabled ? "on" : ""}" data-toggle-mod="${esc(m.filename)}"></div>
+          <button type="button" class="icon-btn-sm" data-delete-mod="${esc(m.filename)}" title="${t("delete")}">${ICONS.trash}</button>
+        </div>
+      </div>
+    `;
+  }).join("")}
+    ${remaining > 0 ? `<button type="button" class="ic-more-btn" id="ic-more-mods">${t("showMore", { n: remaining })}</button>` : ""}
+  `;
+}
+
+export function renderPacksRows(shown, remaining) {
+  if (shown.length === 0) {
+    return `<div class="empty-state" style="padding:36px 16px;">${t("noPacks")}</div>`;
+  }
+  const curInstId = activeInstance()?.id || "";
+  return `
+    <div class="ic-head">
+      <span>${t("colProject")}</span>
+      <span>${t("colVersion")}</span>
+      <span style="text-align:right;">${t("colActions")}</span>
+    </div>
+    ${shown.map((p) => {
+    const packKey = `${p.kind}:${p.filename}`;
+    const meta = state.modMetaCache[`${curInstId}:pack:${packKey}`] || null;
+    const iconHtml = meta?.iconUrl
+      ? `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`
+      : (p.kind === "shaderpack" ? ICONS.sparkles : ICONS.box);
+    const titleText = meta?.title || p.filename;
+    const subText = meta?.projectId ? "Modrinth" : packKindLabel(p.kind);
+    const pidResolved = meta?.projectId || "";
+    return `
+      <div class="ic-row ${pidResolved ? "is-clickable" : ""}" data-open-pack-pid="${esc(pidResolved)}" data-open-pack-kind="${esc(p.kind)}" data-open-pack-name="${esc(titleText)}" data-open-pack-key="${esc(packKey)}">
+        <div class="ic-proj">
+          <div class="ic-icon" data-pack-icon="${esc(packKey)}">${iconHtml}</div>
+          <div style="min-width:0;">
+            <div class="ic-title" data-pack-title="${esc(packKey)}">${esc(titleText)}</div>
+            <div class="ic-sub" data-pack-sub="${esc(packKey)}">${subText}</div>
+          </div>
+        </div>
+        <div class="ic-ver">
+          <div class="ic-ver-main">${fmtSize(p.size)}</div>
+          <div class="ic-ver-file">${esc(p.filename)}</div>
+        </div>
+        <div class="ic-actions"></div>
+      </div>
+    `;
+  }).join("")}
+    ${remaining > 0 ? `<button type="button" class="ic-more-btn" id="ic-more-packs">${t("showMore", { n: remaining })}</button>` : ""}
+  `;
+}
+
+export function bindModRowActions(inst) {
+  document.querySelectorAll("[data-toggle-mod]").forEach((sw) => {
+    sw.addEventListener("click", async () => {
+      try {
+        await invoke("toggle_mod", { instanceId: inst.id, filename: sw.dataset.toggleMod });
+        await appActions.loadActiveInstanceDetails();
+        appActions.render();
+      } catch (err) {
+        toast(String(err), "error");
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-delete-mod]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await invoke("delete_mod", { instanceId: inst.id, filename: btn.dataset.deleteMod });
+        await appActions.loadActiveInstanceDetails();
+        appActions.render();
+      } catch (err) {
+        toast(String(err), "error");
+      }
+    });
+  });
+
+  document.getElementById("ic-more-mods")?.addEventListener("click", () => {
+    state.ic.visibleCount += 100;
+    const box = document.getElementById("ic-table-body");
+    if (box) {
+      const rows = getFilteredInstalledMods();
+      const shown = rows.slice(0, state.ic.visibleCount);
+      box.innerHTML = renderInstalledModsRows(shown, Math.max(0, rows.length - shown.length));
+      bindModRowActions(inst);
+    }
+  });
+
+  document.querySelectorAll("[data-open-mod-pid]").forEach((row) => {
+    row.addEventListener("click", (e) => {
+      if (e.target.closest("[data-toggle-mod]") || e.target.closest("[data-delete-mod]")) return;
+      const fname = row.dataset.openModFile;
+      const instId = inst?.id || activeInstance()?.id || "";
+      const pid = row.dataset.openModPid || state.modMetaCache[`${instId}:${fname}`]?.projectId || "";
+      if (!pid) return;
+      const meta = state.modMetaCache[pid] || {};
+      state.mr.targetId = instId;
+      state.mr.projectType = "mod";
+      state.tab = "discover";
+      appActions.openProjectDetail({
+        projectId: pid,
+        slug: pid,
+        title: meta.title || row.dataset.openModName || pid,
+        description: "",
+        author: "",
+        downloads: 0,
+        follows: 0,
+        iconUrl: meta.iconUrl || null,
+        categories: [],
+        versions: [],
+        projectType: "mod"
+      }, "instance");
+    });
+  });
+
+  if (state.subtab === "mods") {
+    fetchInstalledModIcons();
+  }
+}
+
+export function bindPackRowActions(inst) {
+  document.getElementById("ic-more-packs")?.addEventListener("click", () => {
+    state.ic.visibleCount += 100;
+    const box = document.getElementById("ic-pack-body");
+    if (box) {
+      const rows = getFilteredPacks();
+      const shown = rows.slice(0, state.ic.visibleCount);
+      box.innerHTML = renderPacksRows(shown, Math.max(0, rows.length - shown.length));
+      bindPackRowActions(inst);
+    }
+  });
+
+  document.querySelectorAll("[data-open-pack-key]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const packKey = row.dataset.openPackKey;
+      const kind = row.dataset.openPackKind || "resourcepack";
+      const instId = inst?.id || activeInstance()?.id || "";
+      const cached = state.modMetaCache[`${instId}:pack:${packKey}`] || {};
+      const pid = row.dataset.openPackPid || cached.projectId || "";
+      if (!pid) return;
+      const meta = state.modMetaCache[pid] || cached || {};
+      const mrType = packKindToMrType(kind);
+      state.mr.targetId = instId;
+      state.mr.projectType = mrType;
+      state.tab = "discover";
+      appActions.openProjectDetail({
+        projectId: pid,
+        slug: pid,
+        title: meta.title || row.dataset.openPackName || pid,
+        description: "",
+        author: "",
+        downloads: 0,
+        follows: 0,
+        iconUrl: meta.iconUrl || null,
+        categories: [],
+        versions: [],
+        projectType: mrType
+      }, "instance");
+    });
+  });
+
+  if (state.subtab === "resourcepacks" || state.subtab === "datapacks" || state.subtab === "shaders" || state.subtab === "packs") {
+    fetchInstalledPackIcons();
+  }
+}
+
+async function batchResolveModrinthHashes(hashes) {
+  const promises = [];
+  for (let i = 0; i < hashes.length; i += 100) {
+    const chunk = hashes.slice(i, i + 100);
+    promises.push(
+      fetch("https://api.modrinth.com/v2/version_files", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hashes: chunk, algorithm: "sha1" })
+      }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
+    );
+  }
+  return Promise.all(promises);
+}
+
+async function batchFetchModrinthProjects(projectIds) {
+  const promises = [];
+  for (let i = 0; i < projectIds.length; i += 100) {
+    const chunk = projectIds.slice(i, i + 100);
+    const url = `https://api.modrinth.com/v2/projects?ids=${encodeURIComponent(JSON.stringify(chunk))}`;
+    promises.push(fetch(url).then((r) => (r.ok ? r.json() : [])).catch(() => []));
+  }
+  return Promise.all(promises);
+}
+
+export async function fetchInstalledModIcons() {
+  const inst = activeInstance();
+  if (!inst || state.installedMods.length === 0) return;
+  const instId = inst.id;
+  const mySeq = ++modIconFetchSeq;
+
+  const projectIds = [];
+  const seenPid = new Set();
+  const missingFiles = [];
+
+  for (const m of state.installedMods) {
+    if (m.projectId && !state.modMetaCache[m.projectId] && !seenPid.has(m.projectId)) {
+      seenPid.add(m.projectId);
+      projectIds.push(m.projectId);
+    } else if (!m.projectId && !state.modMetaCache[`${instId}:${m.filename}`]) {
+      missingFiles.push(m.filename);
+    }
+  }
+
+  if (projectIds.length === 0 && missingFiles.length === 0) return;
+  try {
+    const hashToFile = {};
+    const fileToPid = {};
+    if (missingFiles.length > 0) {
+      const shaMap = await invoke("get_mod_sha1_map", { instanceId: instId }).catch((err) => {
+        console.warn("get_mod_sha1_map unavailable:", err);
+        return {};
+      });
+      if (mySeq !== modIconFetchSeq || activeInstance()?.id !== instId) return;
+      const hashes = [];
+      for (const fname of missingFiles) {
+        const h = shaMap[fname];
+        if (h) {
+          hashToFile[h] = hashToFile[h] || [];
+          hashToFile[h].push(fname);
+          hashes.push(h);
+        }
+      }
+      const maps = await batchResolveModrinthHashes(hashes);
+      if (mySeq !== modIconFetchSeq || activeInstance()?.id !== instId) return;
+      for (const map of maps) {
+        for (const [hash, ver] of Object.entries(map || {})) {
+          const pid = ver?.project_id;
+          if (!pid) continue;
+          if (!seenPid.has(pid) && !state.modMetaCache[pid]) {
+            seenPid.add(pid);
+            projectIds.push(pid);
+          }
+          for (const fname of hashToFile[hash] || []) {
+            fileToPid[fname] = pid;
+          }
+        }
+      }
+      for (const fname of missingFiles) {
+        if (!fileToPid[fname]) {
+          state.modMetaCache[`${instId}:${fname}`] = { miss: true };
+        }
+      }
+    }
+
+    const projGroups = await batchFetchModrinthProjects(projectIds);
+    if (mySeq !== modIconFetchSeq || activeInstance()?.id !== instId) return;
+    for (const items of projGroups) {
+      if (!Array.isArray(items)) continue;
+      for (const proj of items) {
+        if (!proj?.id) continue;
+        state.modMetaCache[proj.id] = {
+          projectId: proj.id,
+          iconUrl: proj.icon_url || "",
+          title: proj.title || ""
+        };
+        if (proj.icon_url) {
+          document.querySelectorAll(`[data-mod-icon="${CSS.escape(proj.id)}"]`).forEach((el) => {
+            el.innerHTML = `<img src="${esc(proj.icon_url)}" alt="" loading="lazy">`;
+          });
+        }
+        if (proj.title) {
+          document.querySelectorAll(`[data-mod-title="${CSS.escape(proj.id)}"]`).forEach((el) => {
+            if (el.textContent === proj.id) el.textContent = proj.title;
+          });
+        }
+      }
+    }
+
+    if (mySeq !== modIconFetchSeq || activeInstance()?.id !== instId) return;
+    for (const [fname, pid] of Object.entries(fileToPid)) {
+      const meta = state.modMetaCache[pid];
+      if (!meta) continue;
+      state.modMetaCache[`${instId}:${fname}`] = meta;
+      if (meta.iconUrl) {
+        document.querySelectorAll(`[data-mod-file="${CSS.escape(fname)}"]`).forEach((el) => {
+          el.innerHTML = `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`;
+        });
+      }
+      if (meta.title) {
+        document.querySelectorAll(`[data-mod-file-title="${CSS.escape(fname)}"]`).forEach((el) => {
+          el.textContent = meta.title;
+        });
+      }
+      document.querySelectorAll(`[data-mod-file-sub="${CSS.escape(fname)}"]`).forEach((el) => {
+        el.textContent = "Modrinth";
+      });
+      document.querySelectorAll(`[data-open-mod-file="${CSS.escape(fname)}"]`).forEach((el) => {
+        el.dataset.openModPid = pid;
+        if (meta.title) el.dataset.openModName = meta.title;
+        el.classList.add("is-clickable");
+      });
+    }
+    saveModMetaCache();
+  } catch {
+    // ignore network errors silently
+  }
+}
+
+export async function fetchInstalledPackIcons() {
+  const inst = activeInstance();
+  if (!inst || state.packs.length === 0) return;
+  const instId = inst.id;
+  const mySeq = ++packIconFetchSeq;
+
+  const missingKeys = [];
+  for (const p of state.packs) {
+    const packKey = `${p.kind}:${p.filename}`;
+    if (!state.modMetaCache[`${instId}:pack:${packKey}`]) {
+      missingKeys.push(packKey);
+    }
+  }
+  if (missingKeys.length === 0) return;
+
+  try {
+    const shaMap = await invoke("get_pack_sha1_map", { instanceId: instId }).catch((err) => {
+      console.warn("get_pack_sha1_map unavailable:", err);
+      return {};
+    });
+    if (mySeq !== packIconFetchSeq || activeInstance()?.id !== instId) return;
+
+    const hashToKeys = {};
+    const hashes = [];
+    for (const packKey of missingKeys) {
+      const h = shaMap[packKey];
+      if (h) {
+        hashToKeys[h] = hashToKeys[h] || [];
+        hashToKeys[h].push(packKey);
+        hashes.push(h);
+      }
+    }
+
+    const projectIds = [];
+    const seenPid = new Set();
+    const keyToPid = {};
+
+    if (hashes.length > 0) {
+      const maps = await batchResolveModrinthHashes(hashes);
+      if (mySeq !== packIconFetchSeq || activeInstance()?.id !== instId) return;
+      for (const map of maps) {
+        for (const [hash, ver] of Object.entries(map || {})) {
+          const pid = ver?.project_id;
+          if (!pid) continue;
+          if (!seenPid.has(pid) && !state.modMetaCache[pid]) {
+            seenPid.add(pid);
+            projectIds.push(pid);
+          }
+          for (const packKey of hashToKeys[hash] || []) {
+            keyToPid[packKey] = pid;
+          }
+        }
+      }
+    }
+
+    for (const packKey of missingKeys) {
+      if (!keyToPid[packKey]) {
+        state.modMetaCache[`${instId}:pack:${packKey}`] = { miss: true };
+      }
+    }
+
+    if (projectIds.length > 0) {
+      const projGroups = await batchFetchModrinthProjects(projectIds);
+      if (mySeq !== packIconFetchSeq || activeInstance()?.id !== instId) return;
+      for (const items of projGroups) {
+        if (!Array.isArray(items)) continue;
+        for (const proj of items) {
+          if (!proj?.id) continue;
+          state.modMetaCache[proj.id] = {
+            projectId: proj.id,
+            iconUrl: proj.icon_url || "",
+            title: proj.title || ""
+          };
+        }
+      }
+    }
+
+    if (mySeq !== packIconFetchSeq || activeInstance()?.id !== instId) return;
+    for (const [packKey, pid] of Object.entries(keyToPid)) {
+      const meta = state.modMetaCache[pid];
+      if (!meta) continue;
+      state.modMetaCache[`${instId}:pack:${packKey}`] = meta;
+      if (meta.iconUrl) {
+        document.querySelectorAll(`[data-pack-icon="${CSS.escape(packKey)}"]`).forEach((el) => {
+          el.innerHTML = `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`;
+        });
+      }
+      if (meta.title) {
+        document.querySelectorAll(`[data-pack-title="${CSS.escape(packKey)}"]`).forEach((el) => {
+          el.textContent = meta.title;
+        });
+      }
+      document.querySelectorAll(`[data-pack-sub="${CSS.escape(packKey)}"]`).forEach((el) => {
+        el.textContent = "Modrinth";
+      });
+      document.querySelectorAll(`[data-open-pack-key="${CSS.escape(packKey)}"]`).forEach((el) => {
+        el.dataset.openPackPid = pid;
+        if (meta.title) el.dataset.openPackName = meta.title;
+        el.classList.add("is-clickable");
+      });
+    }
+    saveModMetaCache();
+  } catch {
+    // ignore network errors silently
+  }
+}

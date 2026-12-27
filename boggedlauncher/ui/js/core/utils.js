@@ -1,0 +1,136 @@
+import { tr } from "../i18n.js";
+import { loaderIcon } from "../icons.js";
+import { getEffectiveAccent } from "../settings.js";
+import { state } from "./state.js";
+
+export function t(key, vars = null) {
+  return tr(state.settings?.language || "tr", key, vars);
+}
+
+export function applyDocumentI18n() {
+  const lang = state.settings?.language === "en" ? "en" : "tr";
+  document.documentElement.lang = lang;
+  const setTitle = (id, key) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const val = t(key);
+    el.title = val;
+    el.setAttribute("aria-label", val);
+  };
+  setTitle("btn-win-min", "winMin");
+  setTitle("btn-win-max", "winMax");
+  setTitle("btn-win-close", "winClose");
+}
+
+export function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function fmtSize(bytes) {
+  if (!bytes || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let val = bytes;
+  let i = 0;
+  while (val >= 1024 && i < units.length - 1) {
+    val /= 1024;
+    i++;
+  }
+  return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+export function fmtDate(input) {
+  if (!input) return "-";
+  const d = typeof input === "number" ? new Date(input * 1000) : new Date(input);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleDateString(state.settings?.language === "en" ? "en-US" : "tr-TR", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric"
+  });
+}
+
+export function fmtPlayTime(secs) {
+  if (!secs || secs < 60) return t("lessThanMin");
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  if (h === 0) return t("playTimeM", { m });
+  return t("playTimeHm", { h, m });
+}
+
+export function fmtCountCompact(num) {
+  const n = Number(num) || 0;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 2 : 1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return n.toLocaleString(state.settings?.language === "en" ? "en-US" : "tr-TR");
+}
+
+export function fmtCountInt(num) {
+  const n = Number(num) || 0;
+  return n.toLocaleString(state.settings?.language === "en" ? "en-US" : "tr-TR");
+}
+
+export function fmtDownloads(num) {
+  const n = Number(num) || 0;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return String(n);
+}
+
+export function fmtRelativeTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (diffSec < 60) return t("timeJustNow");
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return t("timeMinutesAgo", { n: diffMin });
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return t("timeHoursAgo", { n: diffHr });
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 14) return t("timeDaysAgo", { n: diffDay });
+  const diffWk = Math.floor(diffDay / 7);
+  if (diffWk < 10) return t("timeWeeksAgo", { n: diffWk });
+  const diffMo = Math.floor(diffDay / 30);
+  if (diffMo < 24) return t("timeMonthsAgo", { n: diffMo });
+  return t("timeYearsAgo", { n: Math.floor(diffDay / 365) });
+}
+
+export function toast(msg, kind = "info") {
+  const root = document.getElementById("toast-root");
+  if (!root) return;
+  const el = document.createElement("div");
+  el.className = `toast ${kind}`;
+  el.textContent = msg;
+  root.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, 4200);
+}
+
+export async function safeCopy(text, okMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(okMsg, "success");
+  } catch {
+    toast(t("clipboardFailed"), "error");
+  }
+}
+
+export function applyAccent() {
+  const theme = state.tab === "settings"
+    ? getEffectiveAccent(state.settings)
+    : (state.settings?.accentTheme === "indigo" ? "indigo" : "blue");
+  document.body.setAttribute("data-accent", theme);
+}
+
+export function instanceIconHtml(inst) {
+  if (inst?.customIconPath) {
+    return `<img class="inst-custom-img" src="${esc(inst.customIconPath)}" alt="${esc(inst.name)}">`;
+  }
+  return loaderIcon(inst?.loader);
+}

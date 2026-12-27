@@ -1,0 +1,283 @@
+import { invoke, listen } from "../api.js";
+import { ICONS } from "../icons.js";
+import { state, activeInstance } from "./state.js";
+import { t, esc, toast } from "./utils.js";
+import { closeModal } from "./modal.js";
+
+const GECKO_ASCII = [
+  "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⡀⠀⠀⠀",
+  "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⣤⣤⣾⣿⣿⣿⠀⠀⠀",
+  "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣾⣦⣠⣄⠀⠀⠀⢻⣿⣿⣿⣿⣿⡏⠀⠀⠀",
+  "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣴⣿⣿⣟⠉⠀⠀⠀⠸⣿⣿⣿⣿⣿⡧⠀⠀⠀",
+  "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢿⣷⣄⠀⣠⣾⣿⣿⠛⠋⠉⠁⠀⠀⠀",
+  "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⢿⣿⣿⣿⣿⣿⠀⠀⠀⠀⠀⠀⠀",
+  "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣰⣿⣿⣿⣿⣿⣿⠀⠀⢠⡀⠀⠀⠀",
+  "⠀⠀⠀⠀⡀⠀⠀⣀⠀⠀⢀⣠⣤⣄⡀⣰⣿⣿⣿⣿⣿⣿⣿⣦⣀⣸⣿⣿⠗⠀",
+  "⠀⠀⣰⡏⠀⠀⠀⣻⣷⣾⠿⠿⠿⢿⣿⣿⣿⣿⣿⣿⣿⡟⠈⠙⠛⠋⠻⡧⠀⠀",
+  "⠀⢰⣿⡇⠀⠀⠘⠛⠻⠿⠄⠀⠀⠀⣿⣿⣿⣿⣿⣿⣿⠁⠀⠀⠀⠀⠀⠀⠀⠀",
+  "⠀⢸⣿⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣿⣿⣿⣿⣿⣿⣿⣷⣄⠀⠀⠀⠀⠀⠀⠀",
+  "⠀⠈⣿⣷⡀⠀⠀⠀⠀⠀⠀⠀⣰⣿⣿⣿⣿⡿⠋⠀⠈⢻⣿⡆⠀⠀⠀⠀⠀⠀",
+  "⠀⠀⠹⣿⣿⣦⣀⠀⠀⣀⣴⣾⣿⣿⣿⣿⠟⠀⠀⠀⠀⢀⣻⣷⠀⠀⠀⠀⠀⠀",
+  "⠀⠀⠀⠘⠿⣿⣿⣿⣿⣿⣿⣿⡿⠟⠉⠀⠀⠀⠀⠀⠈⠛⣿⣿⠛⠓⠀⠀⠀⠀",
+  "⠀⠀⠀⠀⠀⠀⠈⠉⠉⠉⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⠃⠀⠀⠀⠀⠀⠀"
+].join("\n");
+
+export function initTitlebar() {
+  const minBtn = document.getElementById("btn-win-min");
+  const maxBtn = document.getElementById("btn-win-max");
+  const closeBtn = document.getElementById("btn-win-close");
+  minBtn.innerHTML = ICONS.min;
+  maxBtn.innerHTML = ICONS.max;
+  closeBtn.innerHTML = ICONS.close;
+  minBtn.addEventListener("click", () => invoke("win_minimize"));
+  maxBtn.addEventListener("click", () => invoke("win_toggle_maximize"));
+  closeBtn.addEventListener("click", () => invoke("win_close"));
+}
+
+export function updateProgressDom(p) {
+  const fill = document.getElementById("play-progress-fill");
+  const playLabel = document.getElementById("play-btn-label");
+  const btn = document.getElementById("btn-play-inst");
+  const pct = Math.min(100, Math.max(0, Math.round(p.percent || 0)));
+  if (btn) {
+    btn.classList.add("is-busy");
+    btn.disabled = true;
+  }
+  if (fill) fill.style.width = `${pct}%`;
+  if (playLabel) {
+    const labelText = p.label ? p.label : t("preparing");
+    playLabel.textContent = pct > 0 ? `${labelText} (${pct}%)` : labelText;
+  }
+}
+
+export function appendLogLineDom(level, text) {
+  const boxes = document.querySelectorAll(".js-live-log");
+  boxes.forEach((box) => {
+    const fLevel = box.dataset.filterLevel || "ALL";
+    const fQuery = (box.dataset.filterQuery || "").toLowerCase();
+    if (fLevel !== "ALL" && level !== fLevel) return;
+    if (fQuery && !text.toLowerCase().includes(fQuery)) return;
+    const div = document.createElement("div");
+    div.className = `log-line ${level}`;
+    div.textContent = text;
+    box.appendChild(div);
+    if (box.dataset.autoscroll !== "false") {
+      box.scrollTop = box.scrollHeight;
+    }
+  });
+  const counter = document.getElementById("log-line-count");
+  const inst = activeInstance();
+  if (counter && inst) {
+    counter.textContent = `${(state.logs[inst.id] || []).length} ${t("lines")}`;
+  }
+}
+
+export function syncSidebarInstanceState(instId) {
+  const row = document.querySelector(`[data-select-inst="${CSS.escape(instId)}"]`);
+  if (!row) return;
+  const inst = state.store?.instances?.find((i) => i.id === instId);
+  if (!inst) return;
+  const isRunning = state.running.has(instId);
+  const isPrep = state.launching.has(instId) || (Boolean(state.progress[instId]) && !isRunning);
+  const isStop = state.stopping.has(instId);
+  const dot = row.querySelector(".status-dot");
+  const txt = row.querySelector(".inst-status span:last-child");
+  if (dot) dot.className = `status-dot ${isRunning ? "running" : isPrep || isStop ? "preparing" : inst.prepared ? "ready" : ""}`;
+  if (txt) txt.textContent = isStop ? t("stopping") : isRunning ? t("running") : isPrep ? t("preparing") : inst.prepared ? t("ready") : t("needsPrepare");
+}
+
+export function syncPlayButtonDom(instId) {
+  const inst = activeInstance();
+  if (!inst || inst.id !== instId) return;
+  const btn = document.getElementById("btn-play-inst");
+  const label = document.getElementById("play-btn-label");
+  const fill = document.getElementById("play-progress-fill");
+  const icon = btn?.querySelector(".js-play-icon");
+  if (!btn || !label) return;
+
+  const isRunning = state.running.has(instId);
+  const isStopping = state.stopping.has(instId);
+  const isLaunching = state.launching.has(instId);
+  const prog = state.progress[instId];
+
+  btn.disabled = isStopping || (isLaunching && !isRunning);
+  btn.classList.toggle("btn-danger", isRunning);
+  btn.classList.toggle("btn-primary", !isRunning);
+  btn.classList.toggle("is-busy", isLaunching || isStopping);
+
+  if (isStopping) {
+    label.textContent = t("stopping");
+    if (icon) icon.innerHTML = `<span class="spinner"></span>`;
+  } else if (isRunning) {
+    label.textContent = t("stop");
+    if (fill) fill.style.width = "0%";
+    if (icon) icon.innerHTML = ICONS.stop;
+  } else if (isLaunching || prog) {
+    const pct = Math.min(100, Math.max(0, Math.round(prog?.percent || 0)));
+    const labelText = prog?.label ? prog.label : t("launching");
+    label.textContent = pct > 0 ? `${labelText} (${pct}%)` : labelText;
+    if (fill) fill.style.width = `${pct}%`;
+    if (icon) icon.innerHTML = `<span class="spinner"></span>`;
+  } else {
+    label.textContent = t("play");
+    if (fill) fill.style.width = "0%";
+    if (icon) icon.innerHTML = ICONS.play;
+  }
+}
+
+export function showKernelPanic(code, message, source = "unknown") {
+  if (document.getElementById("kpanic-screen")) return;
+  const ver = state.system?.appVersion || "1.0.0";
+  const ts = new Date().toISOString();
+  const report = `[${ts}] v${ver} | ${code} | ${source}\n${message}`;
+  const overlay = document.createElement("div");
+  overlay.id = "kpanic-screen";
+  overlay.className = "kpanic-overlay";
+  overlay.innerHTML = `
+    <pre class="kpanic-art">${GECKO_ASCII}</pre>
+    <div class="kpanic-title">${t("panicTitle")}</div>
+    <div class="kpanic-sub">${t("panicSub")}</div>
+    <div class="kpanic-err">${esc(message)}</div>
+    <div class="kpanic-code">CODE: ${esc(code)} · SRC: ${esc(source)} · v${esc(ver)} · ${esc(ts)}</div>
+    <div class="kpanic-actions">
+      <button type="button" class="kpanic-btn" id="kp-reboot">${t("panicReboot")}</button>
+      <button type="button" class="kpanic-btn" id="kp-copy">${t("panicCopy")}</button>
+      <button type="button" class="kpanic-btn" id="kp-dismiss">${t("panicDismiss")}</button>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  overlay.querySelector("#kp-reboot")?.addEventListener("click", () => {
+    invoke("trigger_restart").catch(() => window.location.reload());
+  });
+  overlay.querySelector("#kp-copy")?.addEventListener("click", () => {
+    navigator.clipboard.writeText(report).catch(() => { });
+  });
+  overlay.querySelector("#kp-dismiss")?.addEventListener("click", () => {
+    overlay.remove();
+  });
+}
+
+export async function initListeners() {
+  await listen("launch-progress", (e) => {
+    const p = e.payload;
+    if (!p?.instanceId) return;
+    state.progress[p.instanceId] = p;
+    syncSidebarInstanceState(p.instanceId);
+    const inst = activeInstance();
+    if (inst && inst.id === p.instanceId && state.tab === "instance") {
+      updateProgressDom(p);
+      syncPlayButtonDom(p.instanceId);
+    }
+  });
+
+  await listen("game-log", (e) => {
+    const ev = e.payload;
+    const formatted = `[${ev.timestamp}] [${ev.level}] ${ev.line}`;
+    if (!state.logs[ev.instanceId]) state.logs[ev.instanceId] = [];
+    state.logs[ev.instanceId].push(formatted);
+    if (state.logs[ev.instanceId].length > 2500) {
+      state.logs[ev.instanceId].splice(0, 500);
+    }
+    const inst = activeInstance();
+    if (inst && inst.id === ev.instanceId && state.tab === "instance") {
+      appendLogLineDom(ev.level, formatted);
+    }
+  });
+
+  await listen("instance-started", (e) => {
+    const id = e.payload?.instanceId;
+    if (!id) return;
+    state.launching.delete(id);
+    state.stopping.delete(id);
+    state.running.add(id);
+    delete state.progress[id];
+    syncSidebarInstanceState(id);
+    if (activeInstance()?.id === id && state.tab === "instance") {
+      document.getElementById("live-progress-strip")?.classList.add("hidden");
+      syncPlayButtonDom(id);
+    }
+  });
+
+  await listen("instance-stopped", (e) => {
+    const id = e.payload?.instanceId;
+    if (!id) return;
+    state.running.delete(id);
+    state.launching.delete(id);
+    state.stopping.delete(id);
+    delete state.progress[id];
+    syncSidebarInstanceState(id);
+    if (activeInstance()?.id === id && state.tab === "instance") {
+      document.getElementById("live-progress-strip")?.classList.add("hidden");
+      syncPlayButtonDom(id);
+    }
+  });
+
+  await listen("launch-error", (e) => {
+    const id = e.payload?.instanceId;
+    if (id) {
+      state.launching.delete(id);
+      state.stopping.delete(id);
+      delete state.progress[id];
+      syncSidebarInstanceState(id);
+      if (activeInstance()?.id === id && state.tab === "instance") {
+        document.getElementById("live-progress-strip")?.classList.add("hidden");
+        syncPlayButtonDom(id);
+      }
+    }
+    toast(e.payload?.error || t("launchFailed"), "error");
+  });
+
+  await listen("update-progress", (e) => {
+    state.updateProgress = e.payload;
+    const bar = document.getElementById("settings-update-bar");
+    const wrap = document.getElementById("settings-update-wrap");
+    if (bar && wrap) {
+      wrap.classList.remove("hidden");
+      bar.style.width = `${Math.round(e.payload?.percent || 0)}%`;
+    }
+  });
+
+  await listen("kernel-panic", (e) => {
+    const p = e.payload || {};
+    showKernelPanic(p.code || "ERR_KERNEL_PANIC", p.message || "VFS: Unable to mount root fs on unknown-block(0,0)", p.source || "runtime");
+  });
+
+  window.addEventListener("error", (e) => {
+    showKernelPanic("ERR_UNCAUGHT_EXCEPTION", e.message || String(e.error || "Unknown script error"), `${e.filename || "ui"}:${e.lineno || 0}`);
+  });
+
+  window.addEventListener("unhandledrejection", (e) => {
+    const reason = e.reason?.stack || e.reason?.message || String(e.reason || "Unhandled promise rejection");
+    showKernelPanic("ERR_UNHANDLED_REJECTION", String(reason).slice(0, 320), "promise");
+  });
+
+  window.addEventListener("click", (e) => {
+    if (!e.target.closest(".account-zone") && state.accountMenuOpen) {
+      state.accountMenuOpen = false;
+      document.querySelector(".account-dropdown")?.remove();
+    }
+    const ctx = document.querySelector(".context-menu");
+    if (ctx && !e.target.closest(".context-menu") && !e.target.closest("[data-ctx-btn]")) {
+      ctx.remove();
+    }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.altKey && e.shiftKey && (e.key.toLowerCase() === "k" || e.key === "F12")) {
+      e.preventDefault();
+      invoke("open_dev_console").catch(() => { });
+      return;
+    }
+    if (e.key === "Escape") {
+      if (!document.getElementById("modal-root")?.classList.contains("hidden")) {
+        closeModal();
+      } else {
+        document.querySelector(".context-menu")?.remove();
+        if (state.accountMenuOpen) {
+          state.accountMenuOpen = false;
+          document.querySelector(".account-dropdown")?.remove();
+        }
+      }
+    }
+  });
+}

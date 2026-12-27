@@ -312,6 +312,68 @@ pub fn list_packs(state: State<'_, AppState>, instance_id: String) -> LResult<Ve
     crate::instance::list_packs(&state, &instance_id)
 }
 
+#[tauri::command]
+pub async fn get_pack_sha1_map(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> LResult<std::collections::HashMap<String, String>> {
+    let inst = crate::instance::get_instance(&state, &instance_id)?;
+    let root = state.instance_dir(&inst.slug);
+    tokio::task::spawn_blocking(move || {
+        let mut files: Vec<(String, std::path::PathBuf)> = Vec::new();
+        for (dir_name, kind) in [
+            ("resourcepacks", "resourcepack"),
+            ("datapacks", "datapack"),
+            ("shaderpacks", "shaderpack"),
+        ] {
+            let dir = root.join(dir_name);
+            for entry in std::fs::read_dir(&dir).ok().into_iter().flatten().flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let filename = entry.file_name().to_string_lossy().to_string();
+                if filename.ends_with(".txt") {
+                    continue;
+                }
+                files.push((format!("{kind}:{filename}"), path));
+            }
+        }
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(1, 8);
+        let chunk_size = (files.len() + workers - 1) / workers;
+        let mut out = std::collections::HashMap::with_capacity(files.len());
+        if chunk_size > 0 {
+            let parts: Vec<Vec<(String, String)>> = std::thread::scope(|s| {
+                let handles: Vec<_> = files
+                    .chunks(chunk_size)
+                    .map(|chunk| {
+                        s.spawn(move || {
+                            chunk
+                                .iter()
+                                .filter_map(|(key, path)| {
+                                    let bytes = std::fs::read(path).ok()?;
+                                    Some((key.clone(), crate::config::sha1_hex(&bytes)))
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                handles.into_iter().filter_map(|h| h.join().ok()).collect()
+            });
+            for part in parts {
+                for (k, v) in part {
+                    out.insert(k, v);
+                }
+            }
+        }
+        Ok(out)
+    })
+    .await?
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AllScreenshotItem {

@@ -126,6 +126,7 @@ pub fn run() {
             commands::list_worlds,
             commands::delete_world,
             commands::list_packs,
+            commands::get_pack_sha1_map,
             commands::list_screenshots,
             commands::list_all_screenshots,
             commands::pick_instance_icon,

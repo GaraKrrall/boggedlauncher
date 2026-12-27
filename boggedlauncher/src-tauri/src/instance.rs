@@ -1,4 +1,4 @@
-use crate::config::{folder_size, sha1_hex, unique_slug, AppState};
+use crate::config::{folder_size, unique_slug, AppState};
 use crate::error::{LResult, LauncherError};
 use crate::models::{
     InstalledMod, InstanceConfig, LoaderType, PackItem, ScreenshotItem, WorldItem,
