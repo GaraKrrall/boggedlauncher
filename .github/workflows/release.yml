@@ -34,10 +34,13 @@ jobs:
           workspaces: boggedlauncher/src-tauri
 
       - name: Install frontend dependencies
-        run: npm ci # package-lock.json yoksa 'npm install' yapabilirsin
+        run: npm ci
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
 
       - name: Build Tauri app
-        run: npm run tauri build # veya doğrudan 'cargo tauri build'
+        run: cargo tauri build
 
       - name: Upload built executable as artifact
         id: upload-artifact
