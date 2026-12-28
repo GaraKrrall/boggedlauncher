@@ -3,8 +3,8 @@ name: Build & Release (Windows)
 on:
   push:
     tags:
-      - 'v*' # v26.1.1 gibi bir tag attığında otomatik çalışır
-  workflow_dispatch: # İstersen GitHub üzerinden elle de tetikleyebilirsin
+      - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -14,7 +14,7 @@ jobs:
     runs-on: windows-latest
     defaults:
       run:
-        working-directory: ./boggedlauncher # README'deki proje alt klasörün
+        working-directory: ./boggedlauncher
 
     steps:
       - name: Checkout repository
@@ -23,7 +23,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -42,7 +42,7 @@ jobs:
       - name: Build Tauri app
         run: cargo tauri build
 
-    - name: Upload built executable as artifact
+      - name: Upload built executable as artifact
         id: upload-artifact
         uses: actions/upload-artifact@v4
         with:
