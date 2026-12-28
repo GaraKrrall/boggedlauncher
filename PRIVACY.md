@@ -15,6 +15,8 @@ Starting with version **26.1.1**, Bogged Launcher sends a minimal, anonymous sig
 - **Purpose:** Strictly to measure approximate active player counts and understand overall usage of Bogged Launcher.
 - **Sharing:** This data is never sold or shared with any third parties.
 
+The complete source code for the active-player counter endpoint is open source and available at [`/telemetry-worker`](https://github.com/s3mswastaken/boggedlauncher/tree/main/telemetry-worker).
+
 ## 2. Microsoft & Offline Accounts
 
 - When signing in with a **Microsoft account**, authentication is performed directly with official Microsoft/Xbox/Minecraft endpoints. Your credentials and tokens are stored locally on your device only.
