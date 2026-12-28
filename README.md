@@ -5,6 +5,7 @@
 A fast, lightweight, and modern Minecraft launcher built with **Rust** and **Tauri**.
 
 [![Latest Release](https://img.shields.io/github/v/release/GaraKrrall/boggedlauncher?style=flat-square&color=7c6af7)](https://github.com/GaraKrrall/boggedlauncher/releases/latest)
+[![Online Players](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Flauncher.garakrral.com&query=%24.online&label=online&color=22c55e&style=flat-square)](https://github.com/GaraKrrall/boggedlauncher/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows-1f232a?style=flat-square)](https://github.com/GaraKrrall/boggedlauncher/releases)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Rust%20%26%20Tauri-24292f?style=flat-square)](https://tauri.app/)
 
