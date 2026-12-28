@@ -20,6 +20,7 @@ import {
   startModpackImportFlow
 } from "./modals/instances.js";
 import { loadReleases, openUpdatePopup, runUpdateCheck } from "./services/updater.js";
+import { startHeartbeat } from "./services/heartbeat.js";
 
 function renderActivePage() {
   switch (state.tab) {
@@ -192,6 +193,7 @@ async function main() {
     if (state.settings.autoCheckUpdates) {
       runUpdateCheck(false);
     }
+    startHeartbeat();
   } catch (error) {
     console.error("Startup error:", error);
   }
