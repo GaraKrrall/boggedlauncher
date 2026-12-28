@@ -1,6 +1,6 @@
 import { loadModMetaCache, scheduleSaveModMetaCache } from "./cache.js";
 
-export const PINNED_SLUGS = Object.freeze(["structures-mod", "structures-pluss"]);
+export const PINNED_SLUGS = Object.freeze([]); //nothing //TODO: remove this entirely
 export const PINNED_SLUG_SET = new Set(PINNED_SLUGS);
 
 export const state = {
