@@ -18,7 +18,8 @@ A fast, lightweight, and modern Minecraft launcher built with **Rust** and **Tau
 ---
 
 
-> **Note:** A valid **Microsoft account** owning a legitimate copy of **Minecraft: Java Edition** is required to play. Bogged Launcher does **not** support offline/cracked accounts.
+> **Note:** As of version **26.1.2**, offline/cracked account support has been completely removed. A valid **Microsoft account** owning a legitimate copy of **Minecraft: Java Edition** is required to play.
+
 
 
 ## Overview
