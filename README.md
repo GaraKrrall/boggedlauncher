@@ -64,6 +64,14 @@ For development mode:
 cargo tauri dev
 ```
 
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- Build and release process: All official builds are produced automatically via GitHub Actions workflows from this repository.
+- Privacy policy: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+
 ## Contributing
 
 Bug reports, feature suggestions, and pull requests are welcome. Please open an issue on the [Issues](https://github.com/GaraKrrall/boggedlauncher/issues) page before submitting major changes.
