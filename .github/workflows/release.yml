@@ -1,0 +1,51 @@
+name: Build & Release (Windows)
+
+on:
+  push:
+    tags:
+      - 'v*' # v26.1.1 gibi bir tag attığında otomatik çalışır
+  workflow_dispatch: # İstersen GitHub üzerinden elle de tetikleyebilirsin
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: ./boggedlauncher # README'deki proje alt klasörün
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: boggedlauncher/src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci # package-lock.json yoksa 'npm install' yapabilirsin
+
+      - name: Build Tauri app
+        run: npm run tauri build # veya doğrudan 'cargo tauri build'
+
+      - name: Upload built executable as artifact
+        id: upload-artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bogged-launcher-windows-unsigned
+          path: |
+            boggedlauncher/src-tauri/target/release/bundle/nsis/*.exe
+            boggedlauncher/src-tauri/target/release/bundle/msi/*.msi
+            boggedlauncher/src-tauri/target/release/*.exe
+          if-no-files-found: warn
