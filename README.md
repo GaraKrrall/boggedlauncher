@@ -17,6 +17,10 @@ A fast, lightweight, and modern Minecraft launcher built with **Rust** and **Tau
 
 ---
 
+
+> **Note:** A valid **Microsoft account** owning a legitimate copy of **Minecraft: Java Edition** is required to play. Bogged Launcher does **not** support offline/cracked accounts.
+
+
 ## Overview
 
 Bogged Launcher provides a clean, responsive desktop experience for managing Minecraft installations, discovering community content, and keeping game profiles organized without unnecessary overhead.
