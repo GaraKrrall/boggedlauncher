@@ -3,6 +3,7 @@ import { ICONS, loaderIcon } from "../icons.js";
 import { appState, activeAccount, appActions } from "../core/state.js";
 import { t, esc, fmtDate, fmtSize, toast } from "../core/utils.js";
 import { openModalSimple, closeModal } from "../core/modal.js";
+import { startTask, completeTask, failTask } from "../services/tasks.js";
 
 export async function openCreateInstanceModal(preselectedVersion = null) {
   if (!appState.versionsLoaded) {
@@ -96,6 +97,14 @@ export async function openCreateInstanceModal(preselectedVersion = null) {
               </div>
             </div>
 
+            <div class="type-card" id="ci-import">
+              <div class="ci-import-icon">${ICONS.download}</div>
+              <div>
+                <div style="font-weight:700;font-size:13px;">${t("importModpack")}</div>
+                <div class="card-sub">${t("importModpackSub")}</div>
+              </div>
+            </div>
+
             <div class="ci-mode-sep"></div>
 
             <div class="type-card ${draft.mode === "bedrock" ? "active" : ""}" id="ci-mode-bedrock">
@@ -112,9 +121,6 @@ export async function openCreateInstanceModal(preselectedVersion = null) {
                 <div class="switch ${draft.syncSettings ? "on" : ""}" id="ci-sync"></div>
               </div>
             ` : ""}
-
-            <div style="flex:1;"></div>
-            <button id="ci-import" class="btn" style="width:100%;font-size:12px;">${ICONS.download}<span>${t("importModpack")}...</span></button>
           </div>
 
           <div class="modal-right">
@@ -238,6 +244,12 @@ export async function openCreateInstanceModal(preselectedVersion = null) {
       const finalName = draft.name.trim() || (loader === "bedrock"
         ? "Minecraft Bedrock"
         : `${loader === "vanilla" ? "Minecraft" : loader.charAt(0).toUpperCase() + loader.slice(1)} ${draft.mcVersion}`);
+      const taskId = startTask({
+        title: finalName,
+        subtitle: t("taskNewInstance"),
+        loader,
+        kind: "instance"
+      });
       try {
         await invoke("create_instance", {
           name: finalName,
@@ -251,9 +263,10 @@ export async function openCreateInstanceModal(preselectedVersion = null) {
         closeModal();
         appState.tab = "instance";
         appState.subtab = "mods";
-        toast(t("instanceCreatedToast", { name: finalName }), "success");
+        completeTask(taskId, { title: finalName, subtitle: t("taskNewInstance"), loader });
         appActions.render();
       } catch (err) {
+        failTask(taskId);
         toast(String(err), "error");
       }
     });
@@ -377,6 +390,13 @@ export function openExportModpackModal(inst) {
   document.getElementById("exp-mp-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const isOn = (id) => document.getElementById(id).classList.contains("on");
+    const taskId = startTask({
+      title: inst.name,
+      subtitle: t("taskModpackExport"),
+      iconUrl: inst.customIconPath || null,
+      loader: inst.loader,
+      kind: "export"
+    });
     try {
       const res = await invoke("export_instance_modpack", {
         instanceId: inst.id,
@@ -390,8 +410,13 @@ export function openExportModpackModal(inst) {
         includeSaves: isOn("ep-saves")
       });
       closeModal();
-      if (res) toast(t("exportOkToast", { name: res.name }), "success");
+      if (res) {
+        completeTask(taskId, { title: res.name || inst.name, subtitle: t("taskModpackExport") });
+      } else {
+        failTask(taskId);
+      }
     } catch (err) {
+      failTask(taskId);
       toast(String(err), "error");
     }
   });
@@ -425,18 +450,31 @@ export async function startModpackImportFlow() {
       const btn = document.getElementById("im-submit");
       btn.disabled = true;
       btn.textContent = t("importing");
+      const overrideName = document.getElementById("im-name").value.trim() || prev.name;
+      const taskId = startTask({
+        title: overrideName,
+        subtitle: t("taskModpackImport"),
+        loader: prev.loader || null,
+        kind: "import"
+      });
       try {
         const created = await invoke("import_modpack_file", {
           path,
-          overrideName: document.getElementById("im-name").value.trim()
+          overrideName
         });
         await appActions.refreshBootstrap();
         appState.store.activeInstanceId = created.id;
         closeModal();
         appState.tab = "home";
-        toast(t("importOkToast", { name: created.name }), "success");
+        completeTask(taskId, {
+          title: created.name,
+          subtitle: t("taskModpackImport"),
+          iconUrl: created.customIconPath || null,
+          loader: created.loader
+        });
         appActions.render();
       } catch (err) {
+        failTask(taskId);
         toast(String(err), "error");
         btn.disabled = false;
         btn.textContent = t("importBtn");

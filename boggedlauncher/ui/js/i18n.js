@@ -562,7 +562,24 @@ const DICT = {
     setSysInfoRec: "Önerilen Bellek",
     setSysInfoInstances: "Toplam Örnek",
     setCopyDiag: "Tanı Bilgisini Kopyala",
-    setDiagCopied: "Sistem tanı bilgisi panoya kopyalandı."
+    setDiagCopied: "Sistem tanı bilgisi panoya kopyalandı.",
+    tasksTitle: "Görevler",
+    tasksRunning: "Devam Eden",
+    tasksComplete: "Tamamlandı",
+    tasksClearAll: "Tümünü temizle",
+    tasksEmpty: "Henüz tamamlanan görev yok.",
+    taskInProgress: "İndiriliyor...",
+    taskNewInstance: "Yeni örnek",
+    taskInstanceInstall: "Örnek kurulumu",
+    taskModInstall: "Mod kurulumu",
+    taskModpackInstall: "Modpack kurulumu",
+    taskResourcepackInstall: "Kaynak paketi kurulumu",
+    taskDatapackInstall: "Veri paketi kurulumu",
+    taskShaderInstall: "Shader kurulumu",
+    taskModpackImport: "Modpack içe aktarma",
+    taskModpackExport: "Modpack dışa aktarma",
+    taskMinecraftDownload: "Minecraft indirmesi",
+    importModpackSub: ".mrpack veya .modpack dosyasından kur"
   },
   en: {
     navHome: "Home",
@@ -1127,7 +1144,24 @@ const DICT = {
     setSysInfoRec: "Recommended",
     setSysInfoInstances: "Instances",
     setCopyDiag: "Copy Diagnostics",
-    setDiagCopied: "System diagnostics copied to clipboard."
+    setDiagCopied: "System diagnostics copied to clipboard.",
+    tasksTitle: "Tasks",
+    tasksRunning: "In Progress",
+    tasksComplete: "Complete",
+    tasksClearAll: "Clear all",
+    tasksEmpty: "No recent tasks.",
+    taskInProgress: "In progress...",
+    taskNewInstance: "New instance",
+    taskInstanceInstall: "Instance installation",
+    taskModInstall: "Mod installation",
+    taskModpackInstall: "Modpack installation",
+    taskResourcepackInstall: "Resource pack installation",
+    taskDatapackInstall: "Data pack installation",
+    taskShaderInstall: "Shader installation",
+    taskModpackImport: "Modpack import",
+    taskModpackExport: "Modpack export",
+    taskMinecraftDownload: "Minecraft download",
+    importModpackSub: "Import from .mrpack or .modpack file"
   }
 };
 

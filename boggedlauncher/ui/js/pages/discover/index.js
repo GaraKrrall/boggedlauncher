@@ -3,6 +3,7 @@ import { ICONS, loaderIcon } from "../../icons.js";
 import { appState, activeInstance, appActions } from "../../core/state.js";
 import { t, esc, fmtCountCompact, fmtCountInt, fmtRelativeTime, toast, openExternalUrl } from "../../core/utils.js";
 import { discoverState } from "./state.js";
+import { startTask, completeTask, failTask } from "../../services/tasks.js";
 import {
   MR_LOADERS,
   MR_CATEGORIES,
@@ -460,9 +461,25 @@ export function bindModrinthEvents() {
       const pid = btn.dataset.mrInstall;
       const title = btn.dataset.mrTitle;
       const ptype = btn.dataset.mrType || s.projectType;
+      const hit = (s.results?.hits || []).find((h) => h.projectId === pid);
+      const taskSubtitle = ptype === "modpack"
+        ? t("taskModpackInstall")
+        : ptype === "resourcepack"
+          ? t("taskResourcepackInstall")
+          : ptype === "datapack"
+            ? t("taskDatapackInstall")
+            : ptype === "shader"
+              ? t("taskShaderInstall")
+              : t("taskModInstall");
 
       btn.disabled = true;
       btn.innerHTML = `<span class="spinner"></span><span>${t("installing")}</span>`;
+      const taskId = startTask({
+        title,
+        subtitle: taskSubtitle,
+        iconUrl: hit?.iconUrl || null,
+        kind: ptype
+      });
       try {
         if (ptype === "modpack") {
           const created = await invoke("install_modrinth_modpack", { projectId: pid });
@@ -470,33 +487,39 @@ export function bindModrinthEvents() {
           appState.store.activeInstanceId = created.id;
           appState.tab = "instance";
           appState.subtab = "mods";
-          toast(t("modpackInstalledToast", { name: created.name }), "success");
+          completeTask(taskId, {
+            title: created.name,
+            subtitle: t("taskModpackInstall"),
+            iconUrl: hit?.iconUrl || created.customIconPath || null,
+            loader: created.loader
+          });
           appActions.render();
         } else if (ptype === "resourcepack" || ptype === "shader" || ptype === "datapack") {
           const targetId = s.targetId || appState.store.activeInstanceId;
           if (!targetId) throw new Error(t("needInstanceFirst"));
-          const file = await invoke("install_modrinth_pack", {
+          await invoke("install_modrinth_pack", {
             instanceId: targetId,
             projectId: pid,
             projectType: ptype
           });
-          toast(t("packInstalledToast", { title, file }), "success");
+          completeTask(taskId, { title, subtitle: taskSubtitle, iconUrl: hit?.iconUrl || null });
           btn.classList.add("installed");
           btn.innerHTML = `${ICONS.check}<span>${t("installed")}</span>`;
         } else {
           const targetId = s.targetId || appState.store.activeInstanceId;
           if (!targetId) throw new Error(t("needInstanceFirst"));
-          const installed = await invoke("install_modrinth_mod", {
+          await invoke("install_modrinth_mod", {
             instanceId: targetId,
             projectId: pid,
             projectTitle: title
           });
           await appActions.refreshBootstrap();
-          toast(t("modInstalledToast", { title, n: installed.length }), "success");
+          completeTask(taskId, { title, subtitle: taskSubtitle, iconUrl: hit?.iconUrl || null });
           btn.classList.add("installed");
           btn.innerHTML = `${ICONS.check}<span>${t("installed")}</span>`;
         }
       } catch (err) {
+        failTask(taskId);
         toast(String(err), "error");
         btn.disabled = false;
         btn.innerHTML = `${ICONS.plus}<span>${t("install")}</span>`;

@@ -2,6 +2,7 @@ import { invoke, listen } from "../api.js";
 import { ICONS } from "../icons.js";
 import { appState, runtimeState, activeInstance, appActions } from "./state.js";
 import { updaterState } from "../services/updater.js";
+import { startTask, updateTask, completeTask, failTask, closeTasksPopover } from "../services/tasks.js";
 import { t, esc, toast, openExternalUrl } from "./utils.js";
 import { closeModal } from "./modal.js";
 
@@ -22,6 +23,20 @@ const GECKO_ASCII = [
   "⠀⠀⠀⠘⠿⣿⣿⣿⣿⣿⣿⣿⡿⠟⠉⠀⠀⠀⠀⠀⠈⠛⣿⣿⠛⠓⠀⠀⠀⠀",
   "⠀⠀⠀⠀⠀⠀⠈⠉⠉⠉⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⠃⠀⠀⠀⠀⠀⠀"
 ].join("\n");
+
+export function initResponsiveScale() {
+  const apply = () => {
+    const w = window.innerWidth || 1280;
+    const h = window.innerHeight || 780;
+    const ratio = Math.min(w / 1280, h / 780);
+    const scale = ratio >= 1
+      ? Math.min(1.45, 1 + (ratio - 1) * 0.62)
+      : Math.max(0.90, 1 - (1 - ratio) * 0.40);
+    document.documentElement.style.setProperty("--ui-scale", scale.toFixed(3));
+  };
+  apply();
+  window.addEventListener("resize", apply);
+}
 
 export function initTitlebar() {
   const minBtn = document.getElementById("btn-win-min");
@@ -163,6 +178,21 @@ export async function initListeners() {
     const p = e.payload;
     if (!p?.instanceId) return;
     runtimeState.progress[p.instanceId] = p;
+    const instObj = appState.store?.instances?.find((i) => i.id === p.instanceId);
+    const launchTaskId = `launch-${p.instanceId}`;
+    startTask({
+      id: launchTaskId,
+      title: instObj?.name || p.instanceId,
+      subtitle: p.label || t("taskInstanceInstall"),
+      iconUrl: instObj?.customIconPath || null,
+      loader: instObj?.loader || null,
+      kind: "download",
+      progress: Math.round(p.percent || 0)
+    });
+    updateTask(launchTaskId, {
+      subtitle: p.label || t("taskInstanceInstall"),
+      progress: Math.round(p.percent || 0)
+    });
     syncSidebarInstanceState(p.instanceId);
     const inst = activeInstance();
     if (inst && inst.id === p.instanceId && appState.tab === "instance") {
@@ -188,10 +218,20 @@ export async function initListeners() {
   await listen("instance-started", (e) => {
     const id = e.payload?.instanceId;
     if (!id) return;
+    const hadProgress = Boolean(runtimeState.progress[id]);
     runtimeState.launching.delete(id);
     runtimeState.stopping.delete(id);
     runtimeState.running.add(id);
     delete runtimeState.progress[id];
+    if (hadProgress) {
+      const instObj = appState.store?.instances?.find((i) => i.id === id);
+      completeTask(`launch-${id}`, {
+        title: instObj?.name || id,
+        subtitle: t("taskInstanceInstall"),
+        iconUrl: instObj?.customIconPath || null,
+        loader: instObj?.loader || null
+      });
+    }
     syncSidebarInstanceState(id);
     if (activeInstance()?.id === id && appState.tab === "instance") {
       document.getElementById("live-progress-strip")?.classList.add("hidden");
@@ -216,6 +256,7 @@ export async function initListeners() {
   await listen("launch-error", (e) => {
     const id = e.payload?.instanceId;
     if (id) {
+      failTask(`launch-${id}`);
       runtimeState.launching.delete(id);
       runtimeState.stopping.delete(id);
       delete runtimeState.progress[id];
@@ -277,6 +318,9 @@ export async function initListeners() {
     if (!e.target.closest(".account-zone")) {
       appActions.closeAccountMenu();
     }
+    if (!e.target.closest("#tasks-popover") && !e.target.closest("#btn-rail-tasks")) {
+      closeTasksPopover();
+    }
     const ctx = document.querySelector(".context-menu");
     if (ctx && !e.target.closest(".context-menu") && !e.target.closest("[data-ctx-btn]")) {
       ctx.remove();
@@ -295,6 +339,7 @@ export async function initListeners() {
       } else {
         document.querySelector(".context-menu")?.remove();
         appActions.closeAccountMenu();
+        closeTasksPopover();
       }
     }
   });

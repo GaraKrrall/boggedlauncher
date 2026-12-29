@@ -11,6 +11,7 @@ import { appState, activeAccount, activeInstance, appActions } from "../core/sta
 import { t, esc, toast, instanceIconHtml, openInstanceFolder } from "../core/utils.js";
 import { discoverState } from "./discover/state.js";
 import { updaterState } from "../services/updater.js";
+import { tasksState, getActiveTasksCount, toggleTasksPopover, closeTasksPopover, syncTasksRailButton } from "../services/tasks.js";
 
 export const shellState = {
   accountMenuOpen: false
@@ -100,7 +101,9 @@ export function renderSidebar() {
         ${readyApply ? `
           <button type="button" id="btn-rail-restart-update" class="rail-btn rail-restart-btn" title="${esc(t("restartToUpdate", { ver: updaterState.updateInfo?.latestVersion || "" }))}">${ICONS.sync}</button>
         ` : ""}
-        <button type="button" id="btn-sidebar-import" class="rail-btn" title="${t("importModpack")}">${ICONS.download}</button>
+        <button type="button" id="btn-rail-tasks" class="rail-btn rail-tasks-btn ${tasksState.open ? "active" : ""} ${getActiveTasksCount() > 0 ? "tasks-running" : ""}" title="${t("tasksTitle")}">
+          <span class="rail-tasks-icon">${ICONS.tasks}</span>
+        </button>
         <button type="button" class="rail-btn ${appState.tab === "settings" ? "active" : ""}" data-nav="settings" title="${t("navSettings")}">
           ${ICONS.settings}
           ${(hasUpd && !readyApply) ? `<span class="rail-update-dot"></span>` : ""}
@@ -237,12 +240,15 @@ export function bindShellEvents() {
   });
   document.getElementById("btn-sidebar-new")?.addEventListener("click", () => {
     if (!canLeaveSettings()) return;
+    closeTasksPopover();
     appActions.openCreateInstanceModal();
   });
-  document.getElementById("btn-sidebar-import")?.addEventListener("click", () => {
-    if (!canLeaveSettings()) return;
-    appActions.startModpackImportFlow();
+  document.getElementById("btn-rail-tasks")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAccountMenu();
+    toggleTasksPopover();
   });
+  syncTasksRailButton(false);
 
   document.querySelectorAll("[data-select-inst]").forEach((el) => {
     el.addEventListener("click", (e) => {
