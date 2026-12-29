@@ -98,7 +98,7 @@ export async function openCreateInstanceModal(preselectedVersion = null) {
             </div>
 
             <div class="type-card" id="ci-import">
-              <div class="ci-import-icon">${ICONS.download}</div>
+              <span class="ci-import-icon">${ICONS.download}</span>
               <div>
                 <div style="font-weight:700;font-size:13px;">${t("importModpack")}</div>
                 <div class="card-sub">${t("importModpackSub")}</div>
