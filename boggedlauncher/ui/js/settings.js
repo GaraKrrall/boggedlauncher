@@ -613,6 +613,16 @@ export function renderSettingsPage(ctx) {
                 </div>
               </div>
 
+              <div class="set-row" data-search="telemetry telemetri active aktif ping gizlilik privacy analytics">
+                <div class="set-row-info">
+                  <div class="set-row-label">${esc(t("setTelemetryLabel"))}</div>
+                  <div class="set-row-desc">${esc(t("setTelemetryDesc"))}</div>
+                </div>
+                <div class="set-row-ctrl">
+                  ${buildSwitchHtml("set-telemetry", draft.telemetryEnabled !== false)}
+                </div>
+              </div>
+
               <div class="set-row set-row-stack" data-search="github repo repository release patch log">
                 <div class="set-row-info">
                   <div class="set-row-label">${esc(t("setGhRepoLabel"))}</div>
@@ -1128,6 +1138,12 @@ export function bindSettingsEvents(ctx) {
   document.getElementById("set-auto-upd")?.addEventListener("click", () => {
     draft.autoCheckUpdates = !draft.autoCheckUpdates;
     setSwitchUi("set-auto-upd", draft.autoCheckUpdates);
+    refreshDirtyAndValidation();
+  });
+
+  document.getElementById("set-telemetry")?.addEventListener("click", () => {
+    draft.telemetryEnabled = !(draft.telemetryEnabled !== false);
+    setSwitchUi("set-telemetry", draft.telemetryEnabled);
     refreshDirtyAndValidation();
   });
 

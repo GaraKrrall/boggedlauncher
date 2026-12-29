@@ -186,6 +186,8 @@ pub struct AppSettings {
     pub language: String,
     pub accent_theme: String,
     pub auto_check_updates: bool,
+    #[serde(default = "default_true")]
+    pub telemetry_enabled: bool,
     pub github_repo: String,
     pub ms_client_id: String,
     pub global_sync_enabled: bool,

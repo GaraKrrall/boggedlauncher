@@ -11,6 +11,7 @@ import { appState, activeAccount, activeInstance, appActions } from "../core/sta
 import { t, esc, toast, instanceIconHtml, openInstanceFolder } from "../core/utils.js";
 import { discoverState } from "./discover/state.js";
 import { updaterState } from "../services/updater.js";
+import { syncHeartbeat } from "../services/heartbeat.js";
 import { tasksState, getActiveTasksCount, toggleTasksPopover, closeTasksPopover, syncTasksRailButton } from "../services/tasks.js";
 
 export const shellState = {
@@ -35,6 +36,7 @@ export function getSettingsCtx() {
     toast,
     onSaved: (saved) => {
       appState.settings = saved;
+      syncHeartbeat();
       appActions.render();
     },
     onRunUpdateCheck: (showFeedback) => appActions.runUpdateCheck(showFeedback),

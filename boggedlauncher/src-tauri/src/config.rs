@@ -160,6 +160,7 @@ pub fn default_settings() -> AppSettings {
         language: "tr".to_string(),
         accent_theme: "indigo".to_string(),
         auto_check_updates: true,
+        telemetry_enabled: true,
         github_repo: DEFAULT_GITHUB_REPO.to_string(),
         ms_client_id: client_id,
         global_sync_enabled: true,

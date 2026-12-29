@@ -3,7 +3,7 @@ import { appState } from "../core/state.js";
 const PING_URL = "https://launcher.garakrral.com/ping";
 const INTERVAL_MS = 45000;
 
-let started = false;
+let timerId = null;
 let sessionId = null;
 
 function getSessionId() {
@@ -16,10 +16,15 @@ function getSessionId() {
   return sessionId;
 }
 
+function isTelemetryEnabled() {
+  return appState.settings?.telemetryEnabled !== false;
+}
+
 function sendPing() {
+  if (!isTelemetryEnabled()) return;
   const payload = JSON.stringify({
     id: getSessionId(),
-    v: appState.system?.appVersion || "26.1.2"
+    v: appState.system?.appVersion || "26.1.3"
   });
   fetch(PING_URL, {
     method: "POST",
@@ -29,9 +34,23 @@ function sendPing() {
   }).catch(() => {});
 }
 
-export function startHeartbeat() {
-  if (started) return;
-  started = true;
+export function stopHeartbeat() {
+  if (timerId !== null) {
+    clearInterval(timerId);
+    timerId = null;
+  }
+}
+
+export function syncHeartbeat() {
+  if (!isTelemetryEnabled()) {
+    stopHeartbeat();
+    return;
+  }
+  if (timerId !== null) return;
   sendPing();
-  setInterval(sendPing, INTERVAL_MS);
+  timerId = setInterval(sendPing, INTERVAL_MS);
+}
+
+export function startHeartbeat() {
+  syncHeartbeat();
 }
