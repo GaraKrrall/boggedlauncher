@@ -80,7 +80,7 @@ function render() {
     const root = document.getElementById("app");
     if (!root || !state.settings || !state.store) return;
 
-    if (state.showLogin || state.store.accounts.length === 0) {
+    if (state.showLogin) {
       lastSidebarSig = null;
       lastRenderedTab = null;
       root.innerHTML = renderLoginView();

@@ -108,7 +108,28 @@ fn blend_pixel(dst: image::Rgba<u8>, src: image::Rgba<u8>) -> image::Rgba<u8> {
     ])
 }
 
+fn ensure_microsoft_signed_in(state: &AppState) -> LResult<()> {
+    let store = state.store.lock();
+    let ok = store
+        .active_account_id
+        .as_deref()
+        .and_then(|id| store.accounts.iter().find(|a| a.id == id))
+        .map(|a| {
+            a.kind == AccountKind::Microsoft
+                && !a.access_token.trim().is_empty()
+                && a.access_token != "0"
+        })
+        .unwrap_or(false);
+    if !ok {
+        return Err(LauncherError::Message(
+            "Sign in with a Microsoft account to customize skins and capes.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn add_skin_to_library(state: &AppState, name: String, variant: String, file_path: &Path) -> LResult<SkinEntry> {
+    ensure_microsoft_signed_in(state)?;
     let raw = fs::read(file_path)?;
     let normalized = normalize_skin_bytes(&raw)?;
     let id = Uuid::new_v4().to_string();
@@ -120,7 +141,7 @@ pub fn add_skin_to_library(state: &AppState, name: String, variant: String, file
     let entry = SkinEntry {
         id,
         name: if name.trim().is_empty() {
-            "Ozel Skin".to_string()
+            "Custom Skin".to_string()
         } else {
             name.trim().to_string()
         },
@@ -153,6 +174,7 @@ pub fn delete_skin_from_library(state: &AppState, skin_id: &str) -> LResult<()> 
 }
 
 pub fn add_cape_to_library(state: &AppState, name: String, file_path: &Path) -> LResult<CapeEntry> {
+    ensure_microsoft_signed_in(state)?;
     let raw = fs::read(file_path)?;
     let img = image::load_from_memory(&raw)?;
     let (w, h) = img.dimensions();
@@ -220,48 +242,47 @@ pub async fn apply_skin_for_active(state: &AppState, skin_id: &str, variant: &st
         .cloned()
         .ok_or_else(|| LauncherError::Message("Account not found.".to_string()))?;
 
+    if account.kind != AccountKind::Microsoft
+        || account.access_token.trim().is_empty()
+        || account.access_token == "0"
+    {
+        return Err(LauncherError::Message(
+            "Sign in with a Microsoft account to change your Minecraft skin.".to_string(),
+        ));
+    }
+
     let v = if variant == "slim" { "slim" } else { "classic" };
     let png_bytes = fs::read(&skin.file_path)?;
     let avatar = generate_avatar_data_url(&png_bytes)?;
 
-    if account.kind == AccountKind::Microsoft {
-        let part = Part::bytes(png_bytes)
-            .file_name("skin.png")
-            .mime_str("image/png")
-            .map_err(|e| LauncherError::Message(e.to_string()))?;
-        let form = Form::new().text("variant", v.to_string()).part("file", part);
-        let res = state
-            .http
-            .post("https://api.minecraftservices.com/minecraft/profile/skins")
-            .bearer_auth(&account.access_token)
-            .multipart(form)
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            let status = res.status();
-            let text = res.text().await.unwrap_or_default();
-            return Err(LauncherError::Message(format!(
-                "Mojang skin upload failed ({status}): {text}"
-            )));
-        }
-        let profile: serde_json::Value = res.json().await?;
-        let updated = update_account_from_profile(state, &active_id, &profile, Some(v.to_string()), Some(avatar), Some(skin.file_path))?;
-        return Ok(updated);
+    let part = Part::bytes(png_bytes)
+        .file_name("skin.png")
+        .mime_str("image/png")
+        .map_err(|e| LauncherError::Message(e.to_string()))?;
+    let form = Form::new().text("variant", v.to_string()).part("file", part);
+    let res = state
+        .http
+        .post("https://api.minecraftservices.com/minecraft/profile/skins")
+        .bearer_auth(&account.access_token)
+        .multipart(form)
+        .send()
+        .await?;
+    if !res.status().is_success() {
+        let status = res.status();
+        let text = res.text().await.unwrap_or_default();
+        return Err(LauncherError::Message(format!(
+            "Mojang skin upload failed ({status}): {text}"
+        )));
     }
-
-    let updated = {
-        let mut store = state.store.lock();
-        let acc = store
-            .accounts
-            .iter_mut()
-            .find(|a| a.id == active_id)
-            .ok_or_else(|| LauncherError::Message("Account not found.".to_string()))?;
-        acc.local_skin_path = Some(skin.file_path);
-        acc.skin_variant = v.to_string();
-        acc.avatar_data_url = Some(avatar);
-        acc.clone()
-    };
-    state.save_store()?;
+    let profile: serde_json::Value = res.json().await?;
+    let updated = update_account_from_profile(
+        state,
+        &active_id,
+        &profile,
+        Some(v.to_string()),
+        Some(avatar),
+        Some(skin.file_path),
+    )?;
     Ok(updated)
 }
 
@@ -281,7 +302,16 @@ pub async fn set_active_cape(state: &AppState, cape_id: Option<String>, is_local
         .cloned()
         .ok_or_else(|| LauncherError::Message("Account not found.".to_string()))?;
 
-    if is_local || account.kind == AccountKind::Offline {
+    if account.kind != AccountKind::Microsoft
+        || account.access_token.trim().is_empty()
+        || account.access_token == "0"
+    {
+        return Err(LauncherError::Message(
+            "Sign in with a Microsoft account to change your cape.".to_string(),
+        ));
+    }
+
+    if is_local {
         let local_path = if let Some(cid) = &cape_id {
             state
                 .store

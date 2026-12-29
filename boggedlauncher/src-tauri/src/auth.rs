@@ -3,81 +3,7 @@ use crate::error::{LResult, LauncherError};
 use crate::models::{Account, AccountKind, CapeInfo, DeviceCodeResponse};
 use crate::skin;
 use chrono::Utc;
-use md5::{Digest, Md5};
-use regex::Regex;
 use uuid::Uuid;
-
-pub fn offline_uuid(username: &str) -> String {
-    let mut hasher = Md5::new();
-    hasher.update(format!("OfflinePlayer:{username}").as_bytes());
-    let mut bytes: [u8; 16] = hasher.finalize().into();
-    bytes[6] = (bytes[6] & 0x0f) | 0x30;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    Uuid::from_bytes(bytes).to_string()
-}
-
-pub fn validate_offline_username(username: &str) -> LResult<String> {
-    let trimmed = username.trim();
-    let re = Regex::new(r"^[A-Za-z0-9_]{3,16}$").map_err(|e| LauncherError::Message(e.to_string()))?;
-    if !re.is_match(trimmed) {
-        return Err(LauncherError::Message(
-            "Kullanici adi 3-16 karakter olmali ve sadece harf, rakam veya alt cizgi icermelidir.".to_string(),
-        ));
-    }
-    Ok(trimmed.to_string())
-}
-
-pub fn login_offline(state: &AppState, username: &str) -> LResult<Account> {
-    let name = validate_offline_username(username)?;
-    let uuid = offline_uuid(&name);
-    let existing_id = state
-        .store
-        .lock()
-        .accounts
-        .iter()
-        .find(|a| a.kind == AccountKind::Offline && a.username.eq_ignore_ascii_case(&name))
-        .map(|a| a.id.clone());
-
-    if let Some(id) = existing_id {
-        let acc = {
-            let mut store = state.store.lock();
-            store.active_account_id = Some(id.clone());
-            store
-                .accounts
-                .iter()
-                .find(|a| a.id == id)
-                .cloned()
-                .ok_or_else(|| LauncherError::Message("Account not found.".to_string()))?
-        };
-        state.save_store()?;
-        return Ok(acc);
-    }
-
-    let account = Account {
-        id: Uuid::new_v4().to_string(),
-        kind: AccountKind::Offline,
-        username: name,
-        uuid,
-        access_token: "0".to_string(),
-        refresh_token: None,
-        xuid: None,
-        expires_at: None,
-        skin_url: None,
-        skin_variant: "classic".to_string(),
-        local_skin_path: None,
-        local_cape_path: None,
-        active_cape_id: None,
-        capes: Vec::new(),
-        avatar_data_url: None,
-    };
-    {
-        let mut store = state.store.lock();
-        store.active_account_id = Some(account.id.clone());
-        store.accounts.push(account.clone());
-    }
-    state.save_store()?;
-    Ok(account)
-}
 
 fn read_dotenv_client_id() -> Option<String> {
     if let Ok(v) = std::env::var("MS_CLIENT_ID").or_else(|_| std::env::var("BOGGED_MS_CLIENT_ID")) {
@@ -238,8 +164,8 @@ pub async fn refresh_account(state: &AppState, account_id: &str) -> LResult<Acco
         .find(|a| a.id == account_id)
         .cloned()
         .ok_or_else(|| LauncherError::Message("Account not found".to_string()))?;
-    if acc.kind == AccountKind::Offline {
-        return Ok(acc);
+    if acc.kind != AccountKind::Microsoft {
+        return Err(LauncherError::Message("Only Microsoft accounts are supported.".to_string()));
     }
     let refresh_token = acc
         .refresh_token
@@ -505,9 +431,9 @@ pub fn select_account(state: &AppState, account_id: &str) -> LResult<Account> {
     let acc = store
         .accounts
         .iter()
-        .find(|a| a.id == account_id)
+        .find(|a| a.id == account_id && a.kind == AccountKind::Microsoft)
         .cloned()
-        .ok_or_else(|| LauncherError::Message("Account not found".to_string()))?;
+        .ok_or_else(|| LauncherError::Message("Microsoft account not found.".to_string()))?;
     store.active_account_id = Some(acc.id.clone());
     drop(store);
     state.save_store()?;

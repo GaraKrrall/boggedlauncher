@@ -1,7 +1,7 @@
 import { invoke } from "../../api.js";
 import { ICONS } from "../../icons.js";
 import { state, activeInstance, appActions } from "../../core/state.js";
-import { t, esc, fmtSize, fmtDate, fmtPlayTime, fmtRelativeTime, toast, safeCopy, instanceIconHtml, openInstanceFolder } from "../../core/utils.js";
+import { t, esc, fmtSize, fmtDate, fmtPlayTime, fmtRelativeTime, toast, safeCopy, instanceIconHtml, openInstanceFolder, requireMicrosoftAccount } from "../../core/utils.js";
 import { openModalSimple, closeModal } from "../../core/modal.js";
 import { renderHomeGridPage } from "../home.js";
 import {
@@ -309,6 +309,7 @@ export function bindInstanceEvents() {
       }
       return;
     }
+    if (!requireMicrosoftAccount(t("msRequiredPlay"))) return;
     try {
       state.logs[inst.id] = [];
       state.progress[inst.id] = { instanceId: inst.id, stage: "files", label: t("startingLabel"), percent: 2 };

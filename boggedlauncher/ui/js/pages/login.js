@@ -4,7 +4,6 @@ import { state, appActions } from "../core/state.js";
 import { t, esc, toast, safeCopy, openExternalUrl } from "../core/utils.js";
 
 export function renderLoginView() {
-  const hasAccounts = state.store.accounts.length > 0;
   let inner = "";
   if (state.loginMode === "ms-device" && state.deviceCode) {
     inner = `
@@ -21,23 +20,11 @@ export function renderLoginView() {
         <button id="btn-cancel-ms" class="btn-text-muted">${t("cancel")}</button>
       </div>
     `;
-  } else if (state.loginMode === "offline") {
-    inner = `
-      <form id="offline-login-form" class="offline-form">
-        <label class="field-label">${t("offlineUserLabel")}</label>
-        <input id="offline-username" class="input" maxlength="16" placeholder="${esc(t("offlineUsernamePlaceholder"))}" autocomplete="off" required>
-        <div class="login-actions" style="margin-top:6px;">
-          <button type="submit" class="btn btn-primary">${t("enterGame")}</button>
-          <button type="button" id="btn-login-back" class="btn-text-muted">${t("cancel")}</button>
-        </div>
-      </form>
-    `;
   } else {
     inner = `
       <div class="login-actions">
         <button id="btn-login-ms" class="btn-ms">${ICONS.microsoft}<span>${t("signInMs")}</span></button>
-        <button id="btn-login-offline" class="btn-text-muted">${t("signInOffline")}</button>
-        ${hasAccounts ? `<button id="btn-login-close" class="btn-text-muted">${t("notNow")}</button>` : ""}
+        <button id="btn-login-close" class="btn-text-muted">${t("notNow")}</button>
       </div>
     `;
   }
@@ -108,35 +95,9 @@ export function bindLoginEvents() {
     appActions.render();
   });
 
-  document.getElementById("btn-login-offline")?.addEventListener("click", () => {
-    state.loginMode = "offline";
-    appActions.render();
-    document.getElementById("offline-username")?.focus();
-  });
-
-  document.getElementById("btn-login-back")?.addEventListener("click", () => {
-    state.loginMode = "main";
-    appActions.render();
-  });
-
   document.getElementById("btn-login-close")?.addEventListener("click", () => {
     state.showLogin = false;
     state.loginMode = "main";
     appActions.render();
-  });
-
-  document.getElementById("offline-login-form")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const username = document.getElementById("offline-username").value;
-    try {
-      const acc = await invoke("login_offline", { username });
-      await appActions.refreshBootstrap();
-      state.showLogin = false;
-      state.loginMode = "main";
-      toast(t("offlineReady", { name: acc.username }), "success");
-      appActions.render();
-    } catch (err) {
-      toast(String(err), "error");
-    }
   });
 }

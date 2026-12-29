@@ -9,7 +9,7 @@ use tokio::sync::broadcast;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_GITHUB_REPO: &str = "GaraKrrall/boggedlauncher";
-pub const USER_AGENT: &str = "BoggedStudios/BoggedLauncher/26.1.1";
+pub const USER_AGENT: &str = "BoggedStudios/BoggedLauncher/26.1.2";
 
 pub struct AppState {
     pub settings: Mutex<AppSettings>,
@@ -374,8 +374,19 @@ fn load_or_create_store(settings: &AppSettings) -> LResult<LauncherStore> {
     } else {
         LauncherStore::default()
     };
+    let before_accounts = store.accounts.len();
+    store
+        .accounts
+        .retain(|a| a.kind == crate::models::AccountKind::Microsoft && !a.access_token.trim().is_empty() && a.access_token != "0");
+    let mut purged_offline = store.accounts.len() != before_accounts;
+    if let Some(active_id) = &store.active_account_id {
+        if !store.accounts.iter().any(|a| &a.id == active_id) {
+            store.active_account_id = store.accounts.first().map(|a| a.id.clone());
+            purged_offline = true;
+        }
+    }
     let recovered = recover_missing_instances(settings, &mut store);
-    if recovered || !path.exists() {
+    if recovered || purged_offline || !path.exists() {
         write_json_atomic(&path, &store)?;
     }
     Ok(store)

@@ -78,11 +78,6 @@ pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> LResu
 }
 
 #[tauri::command]
-pub fn login_offline(state: State<'_, AppState>, username: String) -> LResult<Account> {
-    crate::auth::login_offline(&state, &username)
-}
-
-#[tauri::command]
 pub async fn start_ms_login(state: State<'_, AppState>) -> LResult<DeviceCodeResponse> {
     crate::auth::start_microsoft_device_code(&state).await
 }

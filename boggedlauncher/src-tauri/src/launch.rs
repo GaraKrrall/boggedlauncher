@@ -57,9 +57,41 @@ fn detect_log_level(line: &str) -> &'static str {
     }
 }
 
+fn require_microsoft_account(state: &AppState) -> LResult<crate::models::Account> {
+    let store = state.store.lock();
+    let active_id = store.active_account_id.clone().ok_or_else(|| {
+        LauncherError::Message(
+            "Sign in with a valid Microsoft account that owns Minecraft before downloading or playing."
+                .to_string(),
+        )
+    })?;
+    let acc = store
+        .accounts
+        .iter()
+        .find(|a| a.id == active_id)
+        .cloned()
+        .ok_or_else(|| {
+            LauncherError::Message(
+                "Sign in with a valid Microsoft account that owns Minecraft before downloading or playing."
+                    .to_string(),
+            )
+        })?;
+    if acc.kind != AccountKind::Microsoft
+        || acc.access_token.trim().is_empty()
+        || acc.access_token == "0"
+    {
+        return Err(LauncherError::Message(
+            "Offline/cracked accounts are no longer supported. Sign in with a Microsoft account that owns Minecraft."
+                .to_string(),
+        ));
+    }
+    Ok(acc)
+}
+
 pub async fn start_instance_launch(app: AppHandle, instance_id: String) -> LResult<()> {
     {
         let state = app.state::<AppState>();
+        let _ = require_microsoft_account(&state)?;
         if state.running.lock().contains_key(&instance_id) {
             return Err(LauncherError::Message("This instance is already running.".to_string()));
         }
@@ -98,6 +130,7 @@ pub fn stop_instance(state: &AppState, instance_id: &str) {
 async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &str) -> LResult<()> {
     let settings = state.settings.lock().clone();
     let inst = crate::instance::get_instance(state, instance_id)?;
+    let mut account = require_microsoft_account(state)?;
 
     if inst.loader == crate::models::LoaderType::Bedrock {
         #[cfg(windows)]
@@ -148,26 +181,10 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
     let inst_dir = state.instance_dir(&inst.slug);
     fs::create_dir_all(&inst_dir)?;
 
-    let mut account = {
-        let store = state.store.lock();
-        let active_id = store
-            .active_account_id
-            .clone()
-            .ok_or_else(|| LauncherError::Message("Please select or sign in to an account first.".to_string()))?;
-        store
-            .accounts
-            .iter()
-            .find(|a| a.id == active_id)
-            .cloned()
-            .ok_or_else(|| LauncherError::Message("Active account not found.".to_string()))?
-    };
-
-    if account.kind == AccountKind::Microsoft {
-        if let Some(exp) = account.expires_at {
-            if Utc::now().timestamp() >= exp {
-                emit_log(app, state, instance_id, "INFO", "Microsoft oturumu yenileniyor...".to_string());
-                account = crate::auth::refresh_account(state, &account.id).await?;
-            }
+    if let Some(exp) = account.expires_at {
+        if Utc::now().timestamp() >= exp {
+            emit_log(app, state, instance_id, "INFO", "Refreshing Microsoft session...".to_string());
+            account = crate::auth::refresh_account(state, &account.id).await?;
         }
     }
 

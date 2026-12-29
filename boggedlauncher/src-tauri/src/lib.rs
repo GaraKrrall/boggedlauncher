@@ -97,7 +97,6 @@ pub fn run() {
             commands::win_start_drag,
             commands::get_bootstrap,
             commands::save_settings,
-            commands::login_offline,
             commands::start_ms_login,
             commands::poll_ms_login,
             commands::cancel_ms_login,

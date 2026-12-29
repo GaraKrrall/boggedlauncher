@@ -78,7 +78,7 @@ export function renderSidebar() {
 
       <div class="rail-instances">${instancesHtml}</div>
 
-      <button type="button" id="btn-rail-account" class="rail-btn rail-account-btn" title="${esc(acc?.username || "Player")} · ${acc?.kind === "microsoft" ? t("msAccount") : t("offlineAccount")}">${avatarHtml}</button>
+      <button type="button" id="btn-rail-account" class="rail-btn rail-account-btn" title="${acc ? `${esc(acc.username)} · ${t("msAccount")}` : esc(t("signInMs"))}">${avatarHtml}</button>
 
       <div class="rail-sep"></div>
 
@@ -275,6 +275,13 @@ export function bindShellEvents() {
 
   document.getElementById("btn-rail-account")?.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (!state.store?.accounts?.length) {
+      state.accountMenuOpen = false;
+      state.showLogin = true;
+      state.loginMode = "main";
+      appActions.render();
+      return;
+    }
     state.accountMenuOpen = !state.accountMenuOpen;
     renderAccountDropdown();
   });

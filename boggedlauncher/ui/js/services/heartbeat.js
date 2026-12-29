@@ -19,7 +19,7 @@ function getSessionId() {
 function sendPing() {
   const payload = JSON.stringify({
     id: getSessionId(),
-    v: state.system?.appVersion || "26.1.1"
+    v: state.system?.appVersion || "26.1.2"
   });
   fetch(PING_URL, {
     method: "POST",

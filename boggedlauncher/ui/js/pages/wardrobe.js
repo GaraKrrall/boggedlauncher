@@ -2,7 +2,7 @@ import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
 import { SkinViewer3D, createDefaultSkinDataUrl, createBoggedCapeDataUrl, renderSkinPreview3D } from "../skin3d.js";
 import { state, activeAccount, appActions } from "../core/state.js";
-import { t, esc, toast } from "../core/utils.js";
+import { t, esc, toast, isMicrosoftSignedIn, requireMicrosoftAccount } from "../core/utils.js";
 import { openModalSimple, closeModal } from "../core/modal.js";
 
 export function disposeSkinViewer() {
@@ -132,8 +132,9 @@ function renderWardrobeSectionsHtml() {
 export function renderWardrobePage() {
   syncWardrobeSelectionWithAccount();
   const acc = activeAccount();
+  const signedIn = isMicrosoftSignedIn();
   const wf = state.wardrobeFilter || { query: "", collapsed: {} };
-  const showApply = hasPendingSkinApply();
+  const showApply = signedIn && hasPendingSkinApply();
 
   return `
     <div class="wd-page">
@@ -148,9 +149,19 @@ export function renderWardrobePage() {
         </div>
       </div>
 
+      ${!signedIn ? `
+        <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:16px 20px;">
+          <div>
+            <div class="card-title" style="margin-bottom:4px;">${esc(t("msRequiredTitle"))}</div>
+            <div class="card-sub">${esc(t("msRequiredWardrobe"))}</div>
+          </div>
+          <button type="button" id="btn-wd-signin" class="btn-ms" style="height:38px;padding:0 16px;">${ICONS.microsoft}<span>${esc(t("signInMs"))}</span></button>
+        </div>
+      ` : ""}
+
       <div class="wd-layout">
         <aside class="wd-stage">
-          <div class="wd-nametag">${esc(acc?.username || "Player")}</div>
+          <div class="wd-nametag">${esc(acc?.username || t("notSignedIn"))}</div>
           <div class="wd-canvas-wrap">
             <canvas id="skin3d-canvas" class="wd-stage-canvas"></canvas>
             <div class="wd-stage-shadow"></div>
@@ -209,7 +220,7 @@ function hydrateWardrobeThumbnails() {
 function syncApplyButton() {
   const btn = document.getElementById("btn-apply-selected-skin");
   if (!btn) return;
-  btn.classList.toggle("hidden", !hasPendingSkinApply());
+  btn.classList.toggle("hidden", !isMicrosoftSignedIn() || !hasPendingSkinApply());
 }
 
 function redrawSections() {
@@ -264,6 +275,7 @@ function bindWardrobeSectionEvents() {
   document.querySelectorAll("[data-del-skin]").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
+      if (!requireMicrosoftAccount(t("msRequiredWardrobe"))) return;
       try {
         await invoke("delete_skin", { skinId: btn.dataset.delSkin });
         await appActions.refreshBootstrap();
@@ -278,6 +290,7 @@ function bindWardrobeSectionEvents() {
   });
 
   document.getElementById("btn-upload-cape")?.addEventListener("click", () => {
+    if (!requireMicrosoftAccount(t("msRequiredWardrobe"))) return;
     openModalSimple(`
       <form id="cape-upload-form" style="padding:22px;">
         <div class="card-head"><span class="card-title">${t("addCapeTitle")}</span><button type="button" class="icon-btn-sm" id="modal-close-btn">${ICONS.close}</button></div>
@@ -307,6 +320,7 @@ function bindWardrobeSectionEvents() {
 
   document.querySelectorAll("[data-select-cape]").forEach((el) => {
     el.addEventListener("click", async () => {
+      if (!requireMicrosoftAccount(t("msRequiredWardrobe"))) return;
       const capeId = el.dataset.selectCape;
       const isLocal = el.dataset.capeLocal === "1";
       try {
@@ -327,6 +341,7 @@ function bindWardrobeSectionEvents() {
   });
 
   document.getElementById("btn-hide-cape")?.addEventListener("click", async () => {
+    if (!requireMicrosoftAccount(t("msRequiredWardrobe"))) return;
     try {
       await invoke("set_active_cape", { capeId: null, isLocal: acc?.kind !== "microsoft" });
       state.previewCapeUrl = null;
@@ -385,7 +400,14 @@ export function bindWardrobeEvents() {
     state.skinViewer?.flipView();
   });
 
+  document.getElementById("btn-wd-signin")?.addEventListener("click", () => {
+    state.showLogin = true;
+    state.loginMode = "main";
+    appActions.render();
+  });
+
   document.getElementById("btn-upload-skin")?.addEventListener("click", () => {
+    if (!requireMicrosoftAccount(t("msRequiredWardrobe"))) return;
     openModalSimple(`
       <form id="skin-upload-form" style="padding:22px;">
         <div class="card-head"><span class="card-title">${t("addSkinTitle")}</span><button type="button" class="icon-btn-sm" id="modal-close-btn">${ICONS.close}</button></div>
@@ -427,6 +449,7 @@ export function bindWardrobeEvents() {
   });
 
   document.getElementById("btn-apply-selected-skin")?.addEventListener("click", async (e) => {
+    if (!requireMicrosoftAccount(t("msRequiredWardrobe"))) return;
     const btn = e.currentTarget;
     btn.disabled = true;
     try {

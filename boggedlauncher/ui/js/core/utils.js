@@ -1,8 +1,9 @@
 import { invoke } from "../api.js";
 import { tr } from "../i18n.js";
-import { loaderIcon } from "../icons.js";
+import { ICONS, loaderIcon } from "../icons.js";
 import { getEffectiveAccent } from "../settings.js";
-import { state } from "./state.js";
+import { state, activeAccount, appActions } from "./state.js";
+import { openModalSimple, closeModal } from "./modal.js";
 
 export function t(key, vars = null) {
   return tr(state.settings?.language || "tr", key, vars);
@@ -147,4 +148,35 @@ export async function openInstanceFolder(instanceId, subfolder = null) {
     console.error("[openInstanceFolder]", err);
     toast(String(err), "error");
   }
+}
+
+export function isMicrosoftSignedIn() {
+  const acc = activeAccount();
+  return Boolean(acc && acc.kind === "microsoft");
+}
+
+export function requireMicrosoftAccount(reasonText) {
+  if (isMicrosoftSignedIn()) return true;
+  openModalSimple(`
+    <div style="padding:22px;">
+      <div class="card-head" style="margin-bottom:10px;">
+        <span class="card-title" style="font-size:17px;font-weight:800;">${esc(t("msRequiredTitle"))}</span>
+        <button type="button" class="icon-btn-sm" id="modal-close-btn">${ICONS.close}</button>
+      </div>
+      <p class="card-sub" style="white-space:normal;line-height:1.55;margin-bottom:18px;color:var(--text-soft);">
+        ${esc(reasonText || t("msRequiredPlay"))}
+      </p>
+      <div class="toolbar" style="justify-content:flex-end;">
+        <button type="button" class="btn" id="modal-cancel-btn">${esc(t("notNow"))}</button>
+        <button type="button" class="btn-ms" id="btn-ms-guard-login" style="height:36px;padding:0 16px;">${ICONS.microsoft}<span>${esc(t("signInMs"))}</span></button>
+      </div>
+    </div>
+  `, 460);
+  document.getElementById("btn-ms-guard-login")?.addEventListener("click", () => {
+    closeModal();
+    state.showLogin = true;
+    state.loginMode = "main";
+    appActions.render();
+  });
+  return false;
 }
