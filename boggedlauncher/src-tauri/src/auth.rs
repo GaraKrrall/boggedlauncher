@@ -5,6 +5,10 @@ use crate::skin;
 use chrono::Utc;
 use uuid::Uuid;
 
+mod embedded_env {
+    include!(concat!(env!("OUT_DIR"), "/embedded_env.rs"));
+}
+
 fn read_dotenv_client_id() -> Option<String> {
     if let Ok(v) = std::env::var("MS_CLIENT_ID").or_else(|_| std::env::var("BOGGED_MS_CLIENT_ID")) {
         let t = v.trim().trim_matches('"').trim_matches('\'').to_string();
@@ -43,9 +47,7 @@ fn read_dotenv_client_id() -> Option<String> {
             }
         }
     }
-    option_env!("BOGGED_MS_CLIENT_ID")
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    embedded_env::embedded_ms_client_id()
 }
 
 fn require_client_id(state: &AppState) -> LResult<String> {
