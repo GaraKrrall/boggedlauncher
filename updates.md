@@ -1,3 +1,19 @@
+# Bogged Launcher 26.1.2
+
+New Features
+
+    Switched exclusively to official Microsoft authentication and removed offline and cracked login support across the launcher and backend.
+    Removed the forced login screen on first launch so you can browse instances and Discover freely, while requiring a signed in Microsoft account to download Minecraft, launch the game, or edit skins and capes in the Wardrobe.
+    Added automatic cleanup on startup that removes any previously saved offline sessions.
+    Added lightweight anonymous active session heartbeat pings while the launcher is running to power live active player counts.
+
+Other Improvements
+
+    Embedded the Microsoft OAuth Client ID at compile time with XOR masking during builds so no plaintext .env file is ever packaged into releases.
+    Removed pinned promotional projects from the Discover Mods and Data Packs listings along with their custom winter card decoration code and styles.
+    Split the monolithic global frontend state object into isolated domain owned stores across core, runtime, Discover, instance, login, shell, updater, and individual page modules.
+    Added the GNU GPL v3 license and updated the README to clarify Microsoft account requirements.
+
 # Bogged Launcher 26.1.0
 
 New Features
