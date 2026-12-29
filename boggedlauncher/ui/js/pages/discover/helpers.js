@@ -1,7 +1,8 @@
 import { invoke } from "../../api.js";
 import { ICONS, loaderIcon } from "../../icons.js";
-import { state, activeInstance, PINNED_SLUGS } from "../../core/state.js";
+import { appState, activeInstance } from "../../core/state.js";
 import { t, toast } from "../../core/utils.js";
+import { discoverState } from "./state.js";
 
 export const MR_LOADERS = [
   { id: "fabric", label: "Fabric" },
@@ -199,64 +200,15 @@ export function buildMrPagination(offset, limit, total) {
   `;
 }
 
-export async function fetchPinnedModrinthHits() {
-  if (Array.isArray(state.mr.pinnedHits) && state.mr.pinnedHits.length > 0) {
-    return state.mr.pinnedHits;
-  }
-  try {
-    const url = `https://api.modrinth.com/v2/projects?ids=${encodeURIComponent(JSON.stringify(PINNED_SLUGS))}`;
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    const items = await res.json();
-    if (!Array.isArray(items)) return [];
-
-    const teamIds = [...new Set(items.map((p) => p?.team).filter(Boolean))];
-    const ownerByTeam = {};
-    await Promise.all(teamIds.map(async (tid) => {
-      try {
-        const tr = await fetch(`https://api.modrinth.com/v2/team/${encodeURIComponent(tid)}/members`);
-        if (!tr.ok) return;
-        const members = await tr.json();
-        const owner = members.find((m) => String(m?.role || "").toLowerCase() === "owner") || members[0];
-        if (owner?.user?.username) ownerByTeam[tid] = owner.user.username;
-      } catch { /* ignore */ }
-    }));
-
-    const ordered = [];
-    for (const slug of PINNED_SLUGS) {
-      const p = items.find((x) => x?.slug === slug || x?.id === slug);
-      if (!p) continue;
-      ordered.push({
-        projectId: p.id,
-        slug: p.slug || slug,
-        title: p.title || slug,
-        description: p.description || "",
-        author: ownerByTeam[p.team] || "Garakrral",
-        downloads: p.downloads || 0,
-        follows: p.followers || 0,
-        iconUrl: p.icon_url || null,
-        categories: Array.isArray(p.categories) ? p.categories : [],
-        versions: Array.isArray(p.game_versions) ? p.game_versions : [],
-        projectType: p.project_type || "datapack",
-        dateModified: p.updated || p.published || ""
-      });
-    }
-    state.mr.pinnedHits = ordered;
-    return ordered;
-  } catch {
-    return [];
-  }
-}
-
 let mrSearchSeq = 0;
 
 export async function runModrinthSearch(offset = 0) {
-  const s = state.mr;
+  const s = discoverState;
   const ptype = s.projectType || "mod";
   const mySeq = ++mrSearchSeq;
   s.loading = true;
   s.offset = offset;
-  const target = state.store.instances.find((i) => i.id === (s.targetId || state.store.activeInstanceId)) || activeInstance();
+  const target = appState.store.instances.find((i) => i.id === (s.targetId || appState.store.activeInstanceId)) || activeInstance();
   const mcVer = s.versionFilterManual
     ? (s.selectedVersion || null)
     : (ptype === "mod" && target ? target.minecraftVersion : null);
@@ -264,28 +216,18 @@ export async function runModrinthSearch(offset = 0) {
     ? (s.selectedLoader || null)
     : (ptype === "mod" && target && target.loader !== "vanilla" ? target.loader : null);
   try {
-    const shouldPin = (ptype === "mod" || ptype === "datapack") && offset === 0 && !(s.query || "").trim();
-    const [res, pinned] = await Promise.all([
-      invoke("search_modrinth", {
-        query: s.query,
-        projectType: ptype,
-        mcVersion: mcVer,
-        loader: loaderVal,
-        categories: s.selectedCategories.length ? s.selectedCategories : null,
-        environments: s.selectedEnvs.length ? s.selectedEnvs : null,
-        index: s.index,
-        offset,
-        limit: Number(s.limit) || 20
-      }),
-      shouldPin ? fetchPinnedModrinthHits() : Promise.resolve([])
-    ]);
+    const res = await invoke("search_modrinth", {
+      query: s.query,
+      projectType: ptype,
+      mcVersion: mcVer,
+      loader: loaderVal,
+      categories: s.selectedCategories.length ? s.selectedCategories : null,
+      environments: s.selectedEnvs.length ? s.selectedEnvs : null,
+      index: s.index,
+      offset,
+      limit: Number(s.limit) || 20
+    });
     if (mySeq !== mrSearchSeq) return;
-    if (shouldPin && pinned.length > 0 && res && Array.isArray(res.hits)) {
-      const pinnedIds = new Set(pinned.map((p) => p.projectId));
-      const pinnedSlugs = new Set(pinned.map((p) => p.slug));
-      const rest = res.hits.filter((h) => !pinnedIds.has(h.projectId) && !pinnedSlugs.has(h.slug));
-      res.hits = [...pinned, ...rest];
-    }
     s.results = res;
   } catch (err) {
     if (mySeq === mrSearchSeq) toast(String(err), "error");

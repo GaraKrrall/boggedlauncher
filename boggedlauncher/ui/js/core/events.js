@@ -1,6 +1,7 @@
 import { invoke, listen } from "../api.js";
 import { ICONS } from "../icons.js";
-import { state, activeInstance } from "./state.js";
+import { appState, runtimeState, activeInstance, appActions } from "./state.js";
+import { updaterState } from "../services/updater.js";
 import { t, esc, toast, openExternalUrl } from "./utils.js";
 import { closeModal } from "./modal.js";
 
@@ -68,18 +69,18 @@ export function appendLogLineDom(level, text) {
   const counter = document.getElementById("log-line-count");
   const inst = activeInstance();
   if (counter && inst) {
-    counter.textContent = `${(state.logs[inst.id] || []).length} ${t("lines")}`;
+    counter.textContent = `${(runtimeState.logs[inst.id] || []).length} ${t("lines")}`;
   }
 }
 
 export function syncSidebarInstanceState(instId) {
   const row = document.querySelector(`[data-select-inst="${CSS.escape(instId)}"]`);
   if (!row) return;
-  const inst = state.store?.instances?.find((i) => i.id === instId);
+  const inst = appState.store?.instances?.find((i) => i.id === instId);
   if (!inst) return;
-  const isRunning = state.running.has(instId);
-  const isPrep = state.launching.has(instId) || (Boolean(state.progress[instId]) && !isRunning);
-  const isStop = state.stopping.has(instId);
+  const isRunning = runtimeState.running.has(instId);
+  const isPrep = runtimeState.launching.has(instId) || (Boolean(runtimeState.progress[instId]) && !isRunning);
+  const isStop = runtimeState.stopping.has(instId);
   const dot = row.querySelector(".status-dot");
   const txt = row.querySelector(".inst-status span:last-child");
   if (dot) dot.className = `status-dot ${isRunning ? "running" : isPrep || isStop ? "preparing" : inst.prepared ? "ready" : ""}`;
@@ -95,10 +96,10 @@ export function syncPlayButtonDom(instId) {
   const icon = btn?.querySelector(".js-play-icon");
   if (!btn || !label) return;
 
-  const isRunning = state.running.has(instId);
-  const isStopping = state.stopping.has(instId);
-  const isLaunching = state.launching.has(instId);
-  const prog = state.progress[instId];
+  const isRunning = runtimeState.running.has(instId);
+  const isStopping = runtimeState.stopping.has(instId);
+  const isLaunching = runtimeState.launching.has(instId);
+  const prog = runtimeState.progress[instId];
 
   btn.disabled = isStopping || (isLaunching && !isRunning);
   btn.classList.toggle("btn-danger", isRunning);
@@ -127,7 +128,7 @@ export function syncPlayButtonDom(instId) {
 
 export function showKernelPanic(code, message, source = "unknown") {
   if (document.getElementById("kpanic-screen")) return;
-  const ver = state.system?.appVersion || "1.0.0";
+  const ver = appState.system?.appVersion || "1.0.0";
   const ts = new Date().toISOString();
   const report = `[${ts}] v${ver} | ${code} | ${source}\n${message}`;
   const overlay = document.createElement("div");
@@ -161,10 +162,10 @@ export async function initListeners() {
   await listen("launch-progress", (e) => {
     const p = e.payload;
     if (!p?.instanceId) return;
-    state.progress[p.instanceId] = p;
+    runtimeState.progress[p.instanceId] = p;
     syncSidebarInstanceState(p.instanceId);
     const inst = activeInstance();
-    if (inst && inst.id === p.instanceId && state.tab === "instance") {
+    if (inst && inst.id === p.instanceId && appState.tab === "instance") {
       updateProgressDom(p);
       syncPlayButtonDom(p.instanceId);
     }
@@ -173,13 +174,13 @@ export async function initListeners() {
   await listen("game-log", (e) => {
     const ev = e.payload;
     const formatted = `[${ev.timestamp}] [${ev.level}] ${ev.line}`;
-    if (!state.logs[ev.instanceId]) state.logs[ev.instanceId] = [];
-    state.logs[ev.instanceId].push(formatted);
-    if (state.logs[ev.instanceId].length > 2500) {
-      state.logs[ev.instanceId].splice(0, 500);
+    if (!runtimeState.logs[ev.instanceId]) runtimeState.logs[ev.instanceId] = [];
+    runtimeState.logs[ev.instanceId].push(formatted);
+    if (runtimeState.logs[ev.instanceId].length > 2500) {
+      runtimeState.logs[ev.instanceId].splice(0, 500);
     }
     const inst = activeInstance();
-    if (inst && inst.id === ev.instanceId && state.tab === "instance") {
+    if (inst && inst.id === ev.instanceId && appState.tab === "instance") {
       appendLogLineDom(ev.level, formatted);
     }
   });
@@ -187,12 +188,12 @@ export async function initListeners() {
   await listen("instance-started", (e) => {
     const id = e.payload?.instanceId;
     if (!id) return;
-    state.launching.delete(id);
-    state.stopping.delete(id);
-    state.running.add(id);
-    delete state.progress[id];
+    runtimeState.launching.delete(id);
+    runtimeState.stopping.delete(id);
+    runtimeState.running.add(id);
+    delete runtimeState.progress[id];
     syncSidebarInstanceState(id);
-    if (activeInstance()?.id === id && state.tab === "instance") {
+    if (activeInstance()?.id === id && appState.tab === "instance") {
       document.getElementById("live-progress-strip")?.classList.add("hidden");
       syncPlayButtonDom(id);
     }
@@ -201,12 +202,12 @@ export async function initListeners() {
   await listen("instance-stopped", (e) => {
     const id = e.payload?.instanceId;
     if (!id) return;
-    state.running.delete(id);
-    state.launching.delete(id);
-    state.stopping.delete(id);
-    delete state.progress[id];
+    runtimeState.running.delete(id);
+    runtimeState.launching.delete(id);
+    runtimeState.stopping.delete(id);
+    delete runtimeState.progress[id];
     syncSidebarInstanceState(id);
-    if (activeInstance()?.id === id && state.tab === "instance") {
+    if (activeInstance()?.id === id && appState.tab === "instance") {
       document.getElementById("live-progress-strip")?.classList.add("hidden");
       syncPlayButtonDom(id);
     }
@@ -215,11 +216,11 @@ export async function initListeners() {
   await listen("launch-error", (e) => {
     const id = e.payload?.instanceId;
     if (id) {
-      state.launching.delete(id);
-      state.stopping.delete(id);
-      delete state.progress[id];
+      runtimeState.launching.delete(id);
+      runtimeState.stopping.delete(id);
+      delete runtimeState.progress[id];
       syncSidebarInstanceState(id);
-      if (activeInstance()?.id === id && state.tab === "instance") {
+      if (activeInstance()?.id === id && appState.tab === "instance") {
         document.getElementById("live-progress-strip")?.classList.add("hidden");
         syncPlayButtonDom(id);
       }
@@ -228,7 +229,7 @@ export async function initListeners() {
   });
 
   await listen("update-progress", (e) => {
-    state.updateProgress = e.payload;
+    updaterState.updateProgress = e.payload;
     const bar = document.getElementById("settings-update-bar");
     const wrap = document.getElementById("settings-update-wrap");
     if (bar && wrap) {
@@ -273,9 +274,8 @@ export async function initListeners() {
       openExternalUrl(extEl.dataset.extUrl);
       return;
     }
-    if (!e.target.closest(".account-zone") && state.accountMenuOpen) {
-      state.accountMenuOpen = false;
-      document.querySelector(".account-dropdown")?.remove();
+    if (!e.target.closest(".account-zone")) {
+      appActions.closeAccountMenu();
     }
     const ctx = document.querySelector(".context-menu");
     if (ctx && !e.target.closest(".context-menu") && !e.target.closest("[data-ctx-btn]")) {
@@ -294,10 +294,7 @@ export async function initListeners() {
         closeModal();
       } else {
         document.querySelector(".context-menu")?.remove();
-        if (state.accountMenuOpen) {
-          state.accountMenuOpen = false;
-          document.querySelector(".account-dropdown")?.remove();
-        }
+        appActions.closeAccountMenu();
       }
     }
   });

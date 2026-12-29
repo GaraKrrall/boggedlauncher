@@ -1,15 +1,27 @@
 import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
-import { state, appActions } from "../core/state.js";
+import { appActions } from "../core/state.js";
 import { t, esc, toast, safeCopy, openExternalUrl } from "../core/utils.js";
+
+export const authState = {
+  showLogin: false,
+  loginMode: "main",
+  deviceCode: null
+};
+
+export function openLoginScreen() {
+  authState.showLogin = true;
+  authState.loginMode = "main";
+  appActions.render();
+}
 
 export function renderLoginView() {
   let inner = "";
-  if (state.loginMode === "ms-device" && state.deviceCode) {
+  if (authState.loginMode === "ms-device" && authState.deviceCode) {
     inner = `
       <div class="device-code-box">
-        <div class="login-eyebrow">${esc(state.deviceCode.verificationUri)}</div>
-        <div class="device-code">${esc(state.deviceCode.userCode)}</div>
+        <div class="login-eyebrow">${esc(authState.deviceCode.verificationUri)}</div>
+        <div class="device-code">${esc(authState.deviceCode.userCode)}</div>
         <div class="login-actions" style="justify-content:center;">
           <button id="btn-copy-code" class="btn btn-primary">${ICONS.copy}<span>${t("copyCode")}</span></button>
           <button id="btn-open-ms-uri" class="btn">${ICONS.share}<span>${t("openInBrowser")}</span></button>
@@ -48,8 +60,8 @@ export function bindLoginEvents() {
   document.getElementById("btn-login-ms")?.addEventListener("click", async () => {
     try {
       const dc = await invoke("start_ms_login");
-      state.deviceCode = dc;
-      state.loginMode = "ms-device";
+      authState.deviceCode = dc;
+      authState.loginMode = "ms-device";
       appActions.render();
       try {
         const acc = await invoke("poll_ms_login", {
@@ -58,16 +70,16 @@ export function bindLoginEvents() {
           expiresIn: dc.expiresIn
         });
         await appActions.refreshBootstrap();
-        state.showLogin = false;
-        state.loginMode = "main";
-        state.deviceCode = null;
+        authState.showLogin = false;
+        authState.loginMode = "main";
+        authState.deviceCode = null;
         toast(t("signedInAs", { name: acc.username }), "success");
         appActions.render();
       } catch (pollErr) {
-        if (state.loginMode === "ms-device") {
+        if (authState.loginMode === "ms-device") {
           toast(String(pollErr), "error");
-          state.loginMode = "main";
-          state.deviceCode = null;
+          authState.loginMode = "main";
+          authState.deviceCode = null;
           appActions.render();
         }
       }
@@ -77,27 +89,27 @@ export function bindLoginEvents() {
   });
 
   document.getElementById("btn-copy-code")?.addEventListener("click", () => {
-    if (state.deviceCode) {
-      safeCopy(state.deviceCode.userCode, t("codeCopied"));
+    if (authState.deviceCode) {
+      safeCopy(authState.deviceCode.userCode, t("codeCopied"));
     }
   });
 
   document.getElementById("btn-open-ms-uri")?.addEventListener("click", () => {
-    if (state.deviceCode) {
-      openExternalUrl(state.deviceCode.verificationUri);
+    if (authState.deviceCode) {
+      openExternalUrl(authState.deviceCode.verificationUri);
     }
   });
 
   document.getElementById("btn-cancel-ms")?.addEventListener("click", () => {
     invoke("cancel_ms_login").catch(() => { });
-    state.loginMode = "main";
-    state.deviceCode = null;
+    authState.loginMode = "main";
+    authState.deviceCode = null;
     appActions.render();
   });
 
   document.getElementById("btn-login-close")?.addEventListener("click", () => {
-    state.showLogin = false;
-    state.loginMode = "main";
+    authState.showLogin = false;
+    authState.loginMode = "main";
     appActions.render();
   });
 }

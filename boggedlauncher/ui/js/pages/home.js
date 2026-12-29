@@ -1,40 +1,36 @@
 import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
-import { state, appActions } from "../core/state.js";
+import { appState, appActions } from "../core/state.js";
 import { t, esc, instanceIconHtml } from "../core/utils.js";
 import { openInstanceContextMenu } from "./shell.js";
+import { resetInstanceView } from "./instance/state.js";
 import { cancelIconFetches } from "./instance/content.js";
 
+const homeFilter = { query: "", sort: "name", loader: "all" };
+
 export function switchToInstance(id) {
-  state.store.activeInstanceId = id;
-  state.tab = "instance";
-  state.subtab = "mods";
-  state.ic.query = "";
-  state.ic.filter = "all";
-  state.ic.visibleCount = 100;
-  state.installedMods = [];
-  state.worlds = [];
-  state.packs = [];
-  state.screenshots = [];
+  appState.store.activeInstanceId = id;
+  appState.tab = "instance";
+  appState.subtab = "mods";
+  resetInstanceView();
   cancelIconFetches();
   appActions.render();
   invoke("set_active_instance", { instanceId: id }).catch(() => { });
   appActions.loadActiveInstanceDetails().then(() => {
-    if (state.tab === "instance" && state.store.activeInstanceId === id) appActions.render();
+    if (appState.tab === "instance" && appState.store.activeInstanceId === id) appActions.render();
   });
 }
 
 export function getFilteredHomeInstances() {
-  const f = state.homeFilter;
-  const q = (f.query || "").trim().toLowerCase();
-  const list = (state.store?.instances || []).filter((inst) => {
-    if (f.loader !== "all" && inst.loader !== f.loader) return false;
+  const q = (homeFilter.query || "").trim().toLowerCase();
+  const list = (appState.store?.instances || []).filter((inst) => {
+    if (homeFilter.loader !== "all" && inst.loader !== homeFilter.loader) return false;
     if (q && !`${inst.name} ${inst.loader} ${inst.minecraftVersion}`.toLowerCase().includes(q)) return false;
     return true;
   });
-  if (f.sort === "lastPlayed") list.sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0));
-  else if (f.sort === "playTime") list.sort((a, b) => (b.playTimeSecs || 0) - (a.playTimeSecs || 0));
-  else if (f.sort === "version") list.sort((a, b) => String(b.minecraftVersion).localeCompare(String(a.minecraftVersion)));
+  if (homeFilter.sort === "lastPlayed") list.sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0));
+  else if (homeFilter.sort === "playTime") list.sort((a, b) => (b.playTimeSecs || 0) - (a.playTimeSecs || 0));
+  else if (homeFilter.sort === "version") list.sort((a, b) => String(b.minecraftVersion).localeCompare(String(a.minecraftVersion)));
   else list.sort((a, b) => a.name.localeCompare(b.name));
   return list;
 }
@@ -58,7 +54,7 @@ export function renderHomeInstancesCards(list) {
 }
 
 export function renderHomeGridPage() {
-  const all = state.store?.instances || [];
+  const all = appState.store?.instances || [];
   if (all.length === 0) {
     return `
       <div class="home-grid-page" style="padding-top:80px;max-width:560px;">
@@ -71,20 +67,19 @@ export function renderHomeGridPage() {
       </div>
     `;
   }
-  const f = state.homeFilter;
   const filtered = getFilteredHomeInstances();
   return `
     <div class="home-grid-page">
       <div class="home-top-bar">
         <div class="home-search-wrap">
           ${ICONS.search}
-          <input id="home-search" class="home-search-input" placeholder="${esc(t("searchNInstances", { n: all.length }))}" value="${esc(f.query)}">
+          <input id="home-search" class="home-search-input" placeholder="${esc(t("searchNInstances", { n: all.length }))}" value="${esc(homeFilter.query)}">
         </div>
         <select id="home-sort" class="select" style="height:40px;">
-          <option value="name" ${f.sort === "name" ? "selected" : ""}>${t("sortName")}</option>
-          <option value="lastPlayed" ${f.sort === "lastPlayed" ? "selected" : ""}>${t("sortLastPlayed")}</option>
-          <option value="playTime" ${f.sort === "playTime" ? "selected" : ""}>${t("sortPlayTime")}</option>
-          <option value="version" ${f.sort === "version" ? "selected" : ""}>${t("sortVersion")}</option>
+          <option value="name" ${homeFilter.sort === "name" ? "selected" : ""}>${t("sortName")}</option>
+          <option value="lastPlayed" ${homeFilter.sort === "lastPlayed" ? "selected" : ""}>${t("sortLastPlayed")}</option>
+          <option value="playTime" ${homeFilter.sort === "playTime" ? "selected" : ""}>${t("sortPlayTime")}</option>
+          <option value="version" ${homeFilter.sort === "version" ? "selected" : ""}>${t("sortVersion")}</option>
         </select>
         <button type="button" id="btn-home-new" class="btn btn-primary" style="height:40px;">${ICONS.plus}<span>${t("newInstance")}</span></button>
       </div>
@@ -114,7 +109,7 @@ export function bindHomeGridEvents() {
   document.getElementById("btn-home-new")?.addEventListener("click", () => appActions.openCreateInstanceModal());
 
   document.getElementById("home-search")?.addEventListener("input", (e) => {
-    state.homeFilter.query = e.target.value;
+    homeFilter.query = e.target.value;
     const grid = document.getElementById("home-inst-grid");
     if (grid) {
       grid.innerHTML = renderHomeInstancesCards(getFilteredHomeInstances());
@@ -123,14 +118,14 @@ export function bindHomeGridEvents() {
   });
 
   document.getElementById("home-sort")?.addEventListener("change", (e) => {
-    state.homeFilter.sort = e.target.value;
+    homeFilter.sort = e.target.value;
     appActions.render();
   });
 
   document.querySelectorAll("[data-home-loader]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const ld = btn.dataset.homeLoader;
-      state.homeFilter.loader = state.homeFilter.loader === ld ? "all" : ld;
+      homeFilter.loader = homeFilter.loader === ld ? "all" : ld;
       appActions.render();
     });
   });

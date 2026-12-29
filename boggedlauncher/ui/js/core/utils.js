@@ -2,15 +2,15 @@ import { invoke } from "../api.js";
 import { tr } from "../i18n.js";
 import { ICONS, loaderIcon } from "../icons.js";
 import { getEffectiveAccent } from "../settings.js";
-import { state, activeAccount, appActions } from "./state.js";
+import { appState, activeAccount, appActions } from "./state.js";
 import { openModalSimple, closeModal } from "./modal.js";
 
 export function t(key, vars = null) {
-  return tr(state.settings?.language || "tr", key, vars);
+  return tr(appState.settings?.language || "tr", key, vars);
 }
 
 export function applyDocumentI18n() {
-  const lang = state.settings?.language === "en" ? "en" : "tr";
+  const lang = appState.settings?.language === "en" ? "en" : "tr";
   document.documentElement.lang = lang;
   const setTitle = (id, key) => {
     const el = document.getElementById(id);
@@ -49,7 +49,7 @@ export function fmtDate(input) {
   if (!input) return "-";
   const d = typeof input === "number" ? new Date(input * 1000) : new Date(input);
   if (Number.isNaN(d.getTime())) return "-";
-  return d.toLocaleDateString(state.settings?.language === "en" ? "en-US" : "tr-TR", {
+  return d.toLocaleDateString(appState.settings?.language === "en" ? "en-US" : "tr-TR", {
     day: "2-digit",
     month: "short",
     year: "numeric"
@@ -68,12 +68,12 @@ export function fmtCountCompact(num) {
   const n = Number(num) || 0;
   if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 2 : 1)}M`;
   if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
-  return n.toLocaleString(state.settings?.language === "en" ? "en-US" : "tr-TR");
+  return n.toLocaleString(appState.settings?.language === "en" ? "en-US" : "tr-TR");
 }
 
 export function fmtCountInt(num) {
   const n = Number(num) || 0;
-  return n.toLocaleString(state.settings?.language === "en" ? "en-US" : "tr-TR");
+  return n.toLocaleString(appState.settings?.language === "en" ? "en-US" : "tr-TR");
 }
 
 export function fmtRelativeTime(iso) {
@@ -117,9 +117,9 @@ export async function safeCopy(text, okMsg) {
 }
 
 export function applyAccent() {
-  const theme = state.tab === "settings"
-    ? getEffectiveAccent(state.settings)
-    : (state.settings?.accentTheme === "indigo" ? "indigo" : "blue");
+  const theme = appState.tab === "settings"
+    ? getEffectiveAccent(appState.settings)
+    : (appState.settings?.accentTheme === "indigo" ? "indigo" : "blue");
   document.body.setAttribute("data-accent", theme);
 }
 
@@ -174,9 +174,7 @@ export function requireMicrosoftAccount(reasonText) {
   `, 460);
   document.getElementById("btn-ms-guard-login")?.addEventListener("click", () => {
     closeModal();
-    state.showLogin = true;
-    state.loginMode = "main";
-    appActions.render();
+    appActions.openLoginScreen();
   });
   return false;
 }

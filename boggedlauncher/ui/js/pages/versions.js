@@ -1,11 +1,13 @@
 import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
-import { state, appActions } from "../core/state.js";
+import { appState, appActions } from "../core/state.js";
 import { t, esc, fmtDate, toast } from "../core/utils.js";
 
+const versionsFilter = { query: "", snapshots: false, old: false };
+
 export function renderVersionsPage() {
-  const f = state.versionsFilter;
-  const filtered = state.mcVersions.filter((v) => {
+  const f = versionsFilter;
+  const filtered = appState.mcVersions.filter((v) => {
     if (v.versionType === "snapshot" && !f.snapshots) return false;
     if ((v.versionType === "old_beta" || v.versionType === "old_alpha") && !f.old) return false;
     if (f.query && !v.id.toLowerCase().includes(f.query.toLowerCase())) return false;
@@ -27,7 +29,7 @@ export function renderVersionsPage() {
           <span class="card-title">${t("javaRuntimes")}</span>
         </div>
         <div class="skin-grid" style="grid-template-columns:repeat(auto-fill, minmax(210px, 1fr));">
-          ${state.javaRuntimes.map((j) => `
+          ${appState.javaRuntimes.map((j) => `
             <div class="row-card" style="flex-direction:column;align-items:flex-start;gap:8px;">
               <div>
                 <div class="row-title">Java ${j.majorVersion}</div>
@@ -69,13 +71,13 @@ export function renderVersionsPage() {
 
 export function bindVersionsEvents() {
   document.getElementById("btn-refresh-versions")?.addEventListener("click", async () => {
-    state.versionsLoaded = false;
+    appState.versionsLoaded = false;
     await appActions.ensureTabData("versions");
     appActions.render();
   });
 
   document.getElementById("ver-search")?.addEventListener("input", (e) => {
-    state.versionsFilter.query = e.target.value;
+    versionsFilter.query = e.target.value;
     appActions.render();
     const inp = document.getElementById("ver-search");
     if (inp) {
@@ -85,12 +87,12 @@ export function bindVersionsEvents() {
   });
 
   document.getElementById("ver-tog-snap")?.addEventListener("click", () => {
-    state.versionsFilter.snapshots = !state.versionsFilter.snapshots;
+    versionsFilter.snapshots = !versionsFilter.snapshots;
     appActions.render();
   });
 
   document.getElementById("ver-tog-old")?.addEventListener("click", () => {
-    state.versionsFilter.old = !state.versionsFilter.old;
+    versionsFilter.old = !versionsFilter.old;
     appActions.render();
   });
 
@@ -103,7 +105,7 @@ export function bindVersionsEvents() {
           component: btn.dataset.installJava,
           majorVersion: Number(btn.dataset.javaMajor)
         });
-        state.javaRuntimes = await invoke("list_java_runtimes");
+        appState.javaRuntimes = await invoke("list_java_runtimes");
         toast(t("javaInstalledToast"), "success");
         appActions.render();
       } catch (err) {
@@ -122,7 +124,7 @@ export function bindVersionsEvents() {
     btn.addEventListener("click", async () => {
       try {
         await invoke("delete_cached_version", { versionId: btn.dataset.delVer });
-        state.versionsLoaded = false;
+        appState.versionsLoaded = false;
         await appActions.ensureTabData("versions");
         appActions.render();
       } catch (err) {

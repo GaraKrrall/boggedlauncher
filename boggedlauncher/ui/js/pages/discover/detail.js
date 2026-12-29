@@ -1,15 +1,16 @@
 import { invoke } from "../../api.js";
 import { ICONS, loaderIcon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
-import { state, activeInstance, appActions } from "../../core/state.js";
+import { appState, activeInstance, appActions } from "../../core/state.js";
 import { t, esc, fmtDate, fmtCountCompact, toast, openExternalUrl } from "../../core/utils.js";
 import { openModalSimple } from "../../core/modal.js";
+import { discoverState } from "./state.js";
 import { mrCatLabel, mrProjectUrl, mrInstalledProjectIds } from "./helpers.js";
 
 export async function openProjectDetail(hit, returnTab = null) {
-  const s = state.mr;
+  const s = discoverState;
   s.detailReturnTab = returnTab;
-  state.tab = "discover";
+  appState.tab = "discover";
   s.detailHit = hit;
   s.detail = null;
   s.detailVersions = [];
@@ -51,10 +52,10 @@ export async function openProjectDetail(hit, returnTab = null) {
 }
 
 export function renderProjectDetailPage() {
-  const s = state.mr;
+  const s = discoverState;
   const hit = s.detailHit;
   const proj = s.detail;
-  const targetInst = state.store.instances.find((i) => i.id === (s.targetId || state.store.activeInstanceId)) || activeInstance();
+  const targetInst = appState.store.instances.find((i) => i.id === (s.targetId || appState.store.activeInstanceId)) || activeInstance();
   const ptype = proj?.project_type || hit?.projectType || s.projectType || "mod";
   const installedIds = mrInstalledProjectIds(targetInst);
   const isInst = ptype === "mod" && installedIds.has(hit.projectId);
@@ -227,7 +228,7 @@ export function renderProjectDetailPage() {
 }
 
 export function bindProjectDetailEvents() {
-  const s = state.mr;
+  const s = discoverState;
   const hit = s.detailHit;
   if (!hit) return;
 
@@ -236,7 +237,7 @@ export function bindProjectDetailEvents() {
     s.detailReturnTab = null;
     s.detailHit = null;
     s.detail = null;
-    if (backTab) state.tab = backTab;
+    if (backTab) appState.tab = backTab;
     appActions.render();
   });
 
@@ -276,14 +277,14 @@ export function bindProjectDetailEvents() {
       if (ptype === "modpack") {
         const created = await invoke("install_modrinth_modpack", { projectId: hit.projectId });
         await appActions.refreshBootstrap();
-        state.store.activeInstanceId = created.id;
+        appState.store.activeInstanceId = created.id;
         s.detailHit = null;
-        state.tab = "instance";
-        state.subtab = "mods";
+        appState.tab = "instance";
+        appState.subtab = "mods";
         toast(t("modpackInstalledToast", { name: created.name }), "success");
         appActions.render();
       } else if (ptype === "resourcepack" || ptype === "shader" || ptype === "datapack") {
-        const targetId = s.targetId || state.store.activeInstanceId;
+        const targetId = s.targetId || appState.store.activeInstanceId;
         if (!targetId) throw new Error(t("needInstanceFirst"));
         const file = await invoke("install_modrinth_pack", {
           instanceId: targetId,
@@ -294,7 +295,7 @@ export function bindProjectDetailEvents() {
         btn.classList.add("installed");
         btn.innerHTML = `${ICONS.check}<span>${t("installed")}</span>`;
       } else {
-        const targetId = s.targetId || state.store.activeInstanceId;
+        const targetId = s.targetId || appState.store.activeInstanceId;
         if (!targetId) throw new Error(t("needInstanceFirst"));
         const installed = await invoke("install_modrinth_mod", {
           instanceId: targetId,

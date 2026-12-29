@@ -1,8 +1,8 @@
 import { invoke } from "../../api.js";
 import { ICONS, loaderIcon } from "../../icons.js";
-import { state, activeInstance, PINNED_SLUGS, PINNED_SLUG_SET, appActions } from "../../core/state.js";
+import { appState, activeInstance, appActions } from "../../core/state.js";
 import { t, esc, fmtCountCompact, fmtCountInt, fmtRelativeTime, toast, openExternalUrl } from "../../core/utils.js";
-import { renderWinterCardDecor } from "./winter-decor.js";
+import { discoverState } from "./state.js";
 import {
   MR_LOADERS,
   MR_CATEGORIES,
@@ -18,9 +18,9 @@ import {
 let mrSearchTimer = null;
 
 export function renderModrinthPage() {
-  const s = state.mr;
+  const s = discoverState;
   const ptype = s.projectType || "mod";
-  const targetInst = state.store.instances.find((i) => i.id === (s.targetId || state.store.activeInstanceId)) || activeInstance();
+  const targetInst = appState.store.instances.find((i) => i.id === (s.targetId || appState.store.activeInstanceId)) || activeInstance();
   const installedIds = mrInstalledProjectIds(targetInst);
   const allHits = s.results?.hits || [];
   const total = s.results?.totalHits || 0;
@@ -47,7 +47,7 @@ export function renderModrinthPage() {
   const activeVersion = s.versionFilterManual ? s.selectedVersion : (ptype === "mod" && targetInst ? targetInst.minecraftVersion : s.selectedVersion);
   const activeLoader = s.loaderFilterManual ? s.selectedLoader : (ptype === "mod" && targetInst && targetInst.loader !== "vanilla" ? targetInst.loader : s.selectedLoader);
 
-  const mcReleases = (state.mcVersions || [])
+  const mcReleases = (appState.mcVersions || [])
     .filter((v) => v.versionType === "release")
     .map((v) => v.id);
   const defaultVersions = mcReleases.length > 0
@@ -57,7 +57,6 @@ export function renderModrinthPage() {
   const visibleVersions = defaultVersions.filter((v) => !vQuery || v.toLowerCase().includes(vQuery)).slice(0, 60);
 
   const hasActiveFilters = Boolean(s.selectedCategories.length || s.selectedEnvs.length || activeVersion || activeLoader || qContent);
-  const showPinned = (ptype === "mod" || ptype === "datapack") && s.offset === 0 && !(s.query || "").trim();
 
   return `
     <div class="mr-layout">
@@ -73,9 +72,9 @@ export function renderModrinthPage() {
               <button type="button" id="btn-page-import-pack" class="btn" style="height:38px;border-radius:11px;">${ICONS.download}<span>${t("importModpack")}</span></button>
             ` : `
               <select id="mr-target" class="select mr-target-select" title="${t("targetInstanceLabel")}">
-                ${state.store.instances.length === 0
+                ${appState.store.instances.length === 0
       ? `<option value="">${t("noInstanceOption")}</option>`
-      : state.store.instances.map((i) => `<option value="${esc(i.id)}" ${targetInst?.id === i.id ? "selected" : ""}>${esc(i.name)} (${esc(i.minecraftVersion)})</option>`).join("")}
+      : appState.store.instances.map((i) => `<option value="${esc(i.id)}" ${targetInst?.id === i.id ? "selected" : ""}>${esc(i.name)} (${esc(i.minecraftVersion)})</option>`).join("")}
               </select>
             `}
           </div>
@@ -122,12 +121,9 @@ export function renderModrinthPage() {
           const shownCats = regularCats.slice(0, 3);
           const extraCount = Math.max(0, regularCats.length - shownCats.length + cats.filter((c) => loaderKeys.includes(c) && c !== primaryLoader).length);
           const relTime = fmtRelativeTime(h.dateModified);
-          const pinnedIdx = showPinned ? PINNED_SLUGS.indexOf(h.slug || "") : -1;
-          const isWinter = pinnedIdx >= 0 || (showPinned && PINNED_SLUG_SET.has(h.projectId));
 
           return `
-                    <article class="mr-card${isWinter ? " is-winter-card" : ""}" data-mr-card="${esc(h.projectId)}">
-                      ${isWinter ? renderWinterCardDecor(pinnedIdx >= 0 ? pinnedIdx : 0) : ""}
+                    <article class="mr-card" data-mr-card="${esc(h.projectId)}">
                       <div class="mr-card-icon">
                         ${h.iconUrl ? `<img src="${esc(h.iconUrl)}" alt="${esc(h.title)}" loading="lazy">` : ICONS.puzzle}
                       </div>
@@ -264,7 +260,7 @@ export function renderModrinthPage() {
 }
 
 export function bindModrinthEvents() {
-  const s = state.mr;
+  const s = discoverState;
 
   document.getElementById("btn-page-import-pack")?.addEventListener("click", () => appActions.startModpackImportFlow());
 
@@ -280,10 +276,10 @@ export function bindModrinthEvents() {
       s.loaderFilterManual = false;
       s.detailHit = null;
       s.loading = true;
-      state.tab = "discover";
+      appState.tab = "discover";
       appActions.render();
       runModrinthSearch(0).then(() => {
-        if (state.tab === "discover" && s.projectType === next) appActions.render();
+        if (appState.tab === "discover" && s.projectType === next) appActions.render();
       });
     });
   });
@@ -311,9 +307,9 @@ export function bindModrinthEvents() {
     const typedVal = s.query;
     mrSearchTimer = setTimeout(async () => {
       mrSearchTimer = null;
-      if (state.tab !== "discover" || s.detailHit) return;
+      if (appState.tab !== "discover" || s.detailHit) return;
       await runModrinthSearch(0);
-      if (state.tab !== "discover" || s.detailHit || s.query !== typedVal) return;
+      if (appState.tab !== "discover" || s.detailHit || s.query !== typedVal) return;
       const activeEl = document.activeElement;
       const wasFocused = activeEl && activeEl.id === "mr-query";
       const selStart = wasFocused ? activeEl.selectionStart : null;
@@ -471,13 +467,13 @@ export function bindModrinthEvents() {
         if (ptype === "modpack") {
           const created = await invoke("install_modrinth_modpack", { projectId: pid });
           await appActions.refreshBootstrap();
-          state.store.activeInstanceId = created.id;
-          state.tab = "instance";
-          state.subtab = "mods";
+          appState.store.activeInstanceId = created.id;
+          appState.tab = "instance";
+          appState.subtab = "mods";
           toast(t("modpackInstalledToast", { name: created.name }), "success");
           appActions.render();
         } else if (ptype === "resourcepack" || ptype === "shader" || ptype === "datapack") {
-          const targetId = s.targetId || state.store.activeInstanceId;
+          const targetId = s.targetId || appState.store.activeInstanceId;
           if (!targetId) throw new Error(t("needInstanceFirst"));
           const file = await invoke("install_modrinth_pack", {
             instanceId: targetId,
@@ -488,7 +484,7 @@ export function bindModrinthEvents() {
           btn.classList.add("installed");
           btn.innerHTML = `${ICONS.check}<span>${t("installed")}</span>`;
         } else {
-          const targetId = s.targetId || state.store.activeInstanceId;
+          const targetId = s.targetId || appState.store.activeInstanceId;
           if (!targetId) throw new Error(t("needInstanceFirst"));
           const installed = await invoke("install_modrinth_mod", {
             instanceId: targetId,

@@ -1,33 +1,34 @@
 import { invoke } from "./api.js";
 import { disposeSettingsEvents } from "./settings.js";
-import { state, appActions, initModMetaCache } from "./core/state.js";
+import { appState, runtimeState, appActions, initModMetaCache } from "./core/state.js";
 import { applyAccent, applyDocumentI18n, toast } from "./core/utils.js";
 import { initTitlebar, initListeners } from "./core/events.js";
-import { renderLoginView, bindLoginEvents } from "./pages/login.js";
-import { renderSidebar, bindShellEvents, renderSettingsPage, bindSettingsEvents } from "./pages/shell.js";
+import { authState, openLoginScreen, renderLoginView, bindLoginEvents } from "./pages/login.js";
+import { renderSidebar, bindShellEvents, closeAccountMenu, renderSettingsPage, bindSettingsEvents } from "./pages/shell.js";
 import { renderHomeGridPage, bindHomeGridEvents, switchToInstance } from "./pages/home.js";
 import { renderInstancePage, bindInstanceEvents, loadActiveInstanceDetails } from "./pages/instance/index.js";
+import { discoverState } from "./pages/discover/state.js";
 import { renderModrinthPage, bindModrinthEvents } from "./pages/discover/index.js";
 import { runModrinthSearch } from "./pages/discover/helpers.js";
 import { openProjectDetail, renderProjectDetailPage, bindProjectDetailEvents } from "./pages/discover/detail.js";
 import { renderWardrobePage, bindWardrobeEvents, disposeSkinViewer } from "./pages/wardrobe.js";
 import { renderVersionsPage, bindVersionsEvents } from "./pages/versions.js";
-import { renderScreenshotsPage, bindScreenshotsEvents } from "./pages/screenshots.js";
+import { ensureScreenshotsLoaded, renderScreenshotsPage, bindScreenshotsEvents } from "./pages/screenshots.js";
 import {
   openCreateInstanceModal,
   openEditInstanceModal,
   openExportModpackModal,
   startModpackImportFlow
 } from "./modals/instances.js";
-import { loadReleases, openUpdatePopup, runUpdateCheck } from "./services/updater.js";
+import { updaterState, loadReleases, openUpdatePopup, runUpdateCheck } from "./services/updater.js";
 import { startHeartbeat } from "./services/heartbeat.js";
 
 function renderActivePage() {
-  switch (state.tab) {
+  switch (appState.tab) {
     case "home": return renderHomeGridPage();
     case "instance": return renderInstancePage();
     case "discover":
-      return state.mr.detailHit ? renderProjectDetailPage() : renderModrinthPage();
+      return discoverState.detailHit ? renderProjectDetailPage() : renderModrinthPage();
     case "wardrobe": return renderWardrobePage();
     case "screenshots": return renderScreenshotsPage();
     case "versions": return renderVersionsPage();
@@ -37,36 +38,36 @@ function renderActivePage() {
 }
 
 function bindActivePageEvents() {
-  if (state.tab === "home") bindHomeGridEvents();
-  if (state.tab === "instance") bindInstanceEvents();
-  if (state.tab === "discover") {
-    if (state.mr.detailHit) bindProjectDetailEvents();
+  if (appState.tab === "home") bindHomeGridEvents();
+  if (appState.tab === "instance") bindInstanceEvents();
+  if (appState.tab === "discover") {
+    if (discoverState.detailHit) bindProjectDetailEvents();
     else bindModrinthEvents();
   }
-  if (state.tab === "wardrobe") bindWardrobeEvents();
-  if (state.tab === "screenshots") bindScreenshotsEvents();
-  if (state.tab === "versions") bindVersionsEvents();
-  if (state.tab === "settings") bindSettingsEvents();
+  if (appState.tab === "wardrobe") bindWardrobeEvents();
+  if (appState.tab === "screenshots") bindScreenshotsEvents();
+  if (appState.tab === "versions") bindVersionsEvents();
+  if (appState.tab === "settings") bindSettingsEvents();
 }
 
 let lastSidebarSig = null;
 let lastRenderedTab = null;
 
 function computeSidebarSig() {
-  const acc = state.store?.accounts?.find((a) => a.id === state.store?.activeAccountId);
-  const instSig = (state.store?.instances || [])
+  const acc = appState.store?.accounts?.find((a) => a.id === appState.store?.activeAccountId);
+  const instSig = (appState.store?.instances || [])
     .map((i) => `${i.id}:${i.name}:${i.minecraftVersion}:${i.loader}:${i.customIconPath ? i.customIconPath.slice(-24) : ""}`)
     .join("|");
   return [
-    state.tab,
-    state.store?.activeInstanceId || "",
-    state.settings?.language || "",
+    appState.tab,
+    appState.store?.activeInstanceId || "",
+    appState.settings?.language || "",
     acc?.id || "",
     acc?.username || "",
     acc?.avatarDataUrl ? 1 : 0,
-    state.updateInfo?.updateAvailable ? 1 : 0,
-    state.updateReadyToApply ? 1 : 0,
-    state.updateInfo?.latestVersion || "",
+    updaterState.updateInfo?.updateAvailable ? 1 : 0,
+    updaterState.readyToApply ? 1 : 0,
+    updaterState.updateInfo?.latestVersion || "",
     instSig
   ].join("##");
 }
@@ -78,9 +79,9 @@ function render() {
     applyAccent();
     applyDocumentI18n();
     const root = document.getElementById("app");
-    if (!root || !state.settings || !state.store) return;
+    if (!root || !appState.settings || !appState.store) return;
 
-    if (state.showLogin) {
+    if (authState.showLogin) {
       lastSidebarSig = null;
       lastRenderedTab = null;
       root.innerHTML = renderLoginView();
@@ -114,11 +115,11 @@ function render() {
 
     const contentEl = document.getElementById("content-scroll");
     if (contentEl) {
-      const tabChanged = lastRenderedTab !== state.tab;
+      const tabChanged = lastRenderedTab !== appState.tab;
       contentEl.innerHTML = renderActivePage();
       if (tabChanged) contentEl.scrollTop = 0;
     }
-    lastRenderedTab = state.tab;
+    lastRenderedTab = appState.tab;
     bindActivePageEvents();
   } catch (err) {
     console.error("[render]", err);
@@ -127,35 +128,34 @@ function render() {
 }
 
 async function ensureTabData(tab) {
-  if (tab === "screenshots" && !state.ssLoaded) {
-    state.allScreenshots = await invoke("list_all_screenshots").catch(() => []);
-    state.ssLoaded = true;
+  if (tab === "screenshots") {
+    await ensureScreenshotsLoaded();
   }
   if (tab === "home") await loadActiveInstanceDetails();
   if (tab === "discover") {
-    if (!state.versionsLoaded) {
-      state.mcVersions = await invoke("list_mc_versions").catch(() => []);
-      state.versionsLoaded = true;
+    if (!appState.versionsLoaded) {
+      appState.mcVersions = await invoke("list_mc_versions").catch(() => []);
+      appState.versionsLoaded = true;
     }
-    if (!state.mr.results) {
+    if (!discoverState.results) {
       await runModrinthSearch(0);
     }
   }
   if (tab === "versions") {
-    state.javaRuntimes = await invoke("list_java_runtimes").catch(() => []);
-    if (!state.versionsLoaded) {
-      state.mcVersions = await invoke("list_mc_versions").catch(() => []);
-      state.versionsLoaded = true;
+    appState.javaRuntimes = await invoke("list_java_runtimes").catch(() => []);
+    if (!appState.versionsLoaded) {
+      appState.mcVersions = await invoke("list_mc_versions").catch(() => []);
+      appState.versionsLoaded = true;
     }
   }
 }
 
 async function refreshBootstrap() {
   const data = await invoke("get_bootstrap");
-  state.settings = data.settings;
-  state.store = data.store;
-  state.system = data.system;
-  state.running = new Set(data.runningInstances || []);
+  appState.settings = data.settings;
+  appState.store = data.store;
+  appState.system = data.system;
+  runtimeState.running = new Set(data.runningInstances || []);
 }
 
 Object.assign(appActions, {
@@ -164,6 +164,8 @@ Object.assign(appActions, {
   ensureTabData,
   loadActiveInstanceDetails,
   switchToInstance,
+  openLoginScreen,
+  closeAccountMenu,
   openProjectDetail,
   runModrinthSearch,
   openCreateInstanceModal,
@@ -183,14 +185,14 @@ async function main() {
     await initListeners();
 
     loadActiveInstanceDetails().then(() => {
-      if (state.tab === "home") render();
+      if (appState.tab === "home") render();
     }).catch(console.error);
 
     loadReleases().then(() => {
-      if (state.tab === "home") render();
+      if (appState.tab === "home") render();
     }).catch(console.error);
 
-    if (state.settings.autoCheckUpdates) {
+    if (appState.settings.autoCheckUpdates) {
       runUpdateCheck(false);
     }
     startHeartbeat();

@@ -1,14 +1,26 @@
 import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
-import { state, appActions } from "../core/state.js";
+import { appState, appActions } from "../core/state.js";
 import { t, esc } from "../core/utils.js";
 import { openModalSimple } from "../core/modal.js";
 
+export const screenshotsState = {
+  items: [],
+  loaded: false,
+  filter: { query: "", sort: "date", group: "date", collapsed: {} }
+};
+
+export async function ensureScreenshotsLoaded() {
+  if (screenshotsState.loaded) return;
+  screenshotsState.items = await invoke("list_all_screenshots").catch(() => []);
+  screenshotsState.loaded = true;
+}
+
 export function renderScreenshotsPage() {
-  const f = state.ssFilter;
+  const f = screenshotsState.filter;
   const q = (f.query || "").trim().toLowerCase();
-  const locale = state.settings?.language === "en" ? "en-US" : "tr-TR";
-  const all = state.allScreenshots || [];
+  const locale = appState.settings?.language === "en" ? "en-US" : "tr-TR";
+  const all = screenshotsState.items || [];
 
   const filtered = all.filter((s) => {
     if (!q) return true;
@@ -58,7 +70,7 @@ export function renderScreenshotsPage() {
         </select>
       </div>
 
-      ${!state.ssLoaded
+      ${!screenshotsState.loaded
       ? `<div class="mr-empty">${t("loadingProject")}</div>`
       : filtered.length === 0
         ? `<div class="mr-empty">${t("noScreenshotsAll")}</div>`
@@ -89,34 +101,34 @@ export function renderScreenshotsPage() {
 
 export function bindScreenshotsEvents() {
   document.getElementById("ss-refresh")?.addEventListener("click", () => {
-    state.ssLoaded = false;
+    screenshotsState.loaded = false;
     appActions.render();
     invoke("list_all_screenshots")
-      .then((items) => { state.allScreenshots = items || []; state.ssLoaded = true; if (state.tab === "screenshots") appActions.render(); })
-      .catch(() => { state.ssLoaded = true; if (state.tab === "screenshots") appActions.render(); });
+      .then((items) => { screenshotsState.items = items || []; screenshotsState.loaded = true; if (appState.tab === "screenshots") appActions.render(); })
+      .catch(() => { screenshotsState.loaded = true; if (appState.tab === "screenshots") appActions.render(); });
   });
 
   document.getElementById("ss-search")?.addEventListener("input", (e) => {
-    state.ssFilter.query = e.target.value;
+    screenshotsState.filter.query = e.target.value;
     appActions.render();
     const inp = document.getElementById("ss-search");
     if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
   });
 
   document.getElementById("ss-sort")?.addEventListener("change", (e) => {
-    state.ssFilter.sort = e.target.value;
+    screenshotsState.filter.sort = e.target.value;
     appActions.render();
   });
 
   document.getElementById("ss-group")?.addEventListener("change", (e) => {
-    state.ssFilter.group = e.target.value;
+    screenshotsState.filter.group = e.target.value;
     appActions.render();
   });
 
   document.querySelectorAll("[data-ss-toggle]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const lbl = btn.dataset.ssToggle;
-      state.ssFilter.collapsed[lbl] = !state.ssFilter.collapsed[lbl];
+      screenshotsState.filter.collapsed[lbl] = !screenshotsState.filter.collapsed[lbl];
       appActions.render();
     });
   });

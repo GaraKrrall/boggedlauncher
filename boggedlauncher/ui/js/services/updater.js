@@ -1,15 +1,23 @@
 import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
 import { renderMarkdown } from "../markdown.js";
-import { state, appActions } from "../core/state.js";
+import { appState, appActions } from "../core/state.js";
 import { t, esc, toast } from "../core/utils.js";
 import { openModalSimple } from "../core/modal.js";
 
+export const updaterState = {
+  releases: [],
+  updateInfo: null,
+  updateProgress: null,
+  downloading: false,
+  readyToApply: false
+};
+
 export async function loadReleases() {
   try {
-    state.releases = await invoke("get_release_notes", { limit: 6 });
+    updaterState.releases = await invoke("get_release_notes", { limit: 6 });
   } catch {
-    state.releases = [];
+    updaterState.releases = [];
   }
 }
 
@@ -46,38 +54,34 @@ export function openUpdatePopup(info, ready = false) {
 
 export async function runUpdateCheck(showFeedback = false) {
   try {
-    state.updateInfo = await invoke("check_updates");
-    if (state.updateInfo.updateAvailable && state.updateInfo.release) {
-      if (!state.updateReadyToApply) {
-        openUpdatePopup(state.updateInfo, false);
-      } else {
-        openUpdatePopup(state.updateInfo, true);
-      }
-      if (!state.updateDownloading && !state.updateReadyToApply) {
-        state.updateDownloading = true;
-        invoke("download_update", { release: state.updateInfo.release })
+    updaterState.updateInfo = await invoke("check_updates");
+    if (updaterState.updateInfo.updateAvailable && updaterState.updateInfo.release) {
+      openUpdatePopup(updaterState.updateInfo, updaterState.readyToApply);
+      if (!updaterState.downloading && !updaterState.readyToApply) {
+        updaterState.downloading = true;
+        invoke("download_update", { release: updaterState.updateInfo.release })
           .then(() => {
-            state.updateDownloading = false;
-            state.updateReadyToApply = true;
+            updaterState.downloading = false;
+            updaterState.readyToApply = true;
             const st = document.getElementById("upd-popup-status");
             const btn = document.getElementById("btn-upd-popup-apply");
-            if (st) st.textContent = t("updateDownloadedToast", { ver: state.updateInfo.latestVersion });
+            if (st) st.textContent = t("updateDownloadedToast", { ver: updaterState.updateInfo.latestVersion });
             if (btn) {
               btn.disabled = false;
-              btn.textContent = t("restartToUpdate", { ver: state.updateInfo.latestVersion });
+              btn.textContent = t("restartToUpdate", { ver: updaterState.updateInfo.latestVersion });
             } else {
-              openUpdatePopup(state.updateInfo, true);
+              openUpdatePopup(updaterState.updateInfo, true);
             }
             appActions.render();
           })
           .catch(() => {
-            state.updateDownloading = false;
+            updaterState.downloading = false;
           });
       }
     } else if (showFeedback) {
       toast(t("upToDateToast"), "info");
     }
-    if (state.tab === "settings" || state.tab === "home") appActions.render();
+    if (appState.tab === "settings" || appState.tab === "home") appActions.render();
   } catch (err) {
     if (showFeedback) toast(String(err), "error");
   }

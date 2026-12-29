@@ -1,19 +1,19 @@
 import { invoke } from "../api.js";
 import { ICONS, loaderIcon } from "../icons.js";
-import { state, activeAccount, appActions } from "../core/state.js";
+import { appState, activeAccount, appActions } from "../core/state.js";
 import { t, esc, fmtDate, fmtSize, toast } from "../core/utils.js";
 import { openModalSimple, closeModal } from "../core/modal.js";
 
 export async function openCreateInstanceModal(preselectedVersion = null) {
-  if (!state.versionsLoaded) {
+  if (!appState.versionsLoaded) {
     try {
-      state.mcVersions = await invoke("list_mc_versions");
-      state.versionsLoaded = true;
+      appState.mcVersions = await invoke("list_mc_versions");
+      appState.versionsLoaded = true;
     } catch (err) {
       toast(String(err), "error");
     }
   }
-  const latestRel = state.mcVersions.find((v) => v.versionType === "release")?.id || "1.21.4";
+  const latestRel = appState.mcVersions.find((v) => v.versionType === "release")?.id || "1.21.4";
   const draft = {
     mode: "modded",
     loader: "fabric",
@@ -54,7 +54,7 @@ export async function openCreateInstanceModal(preselectedVersion = null) {
     const autoName = draft.name.trim() || (draft.mode === "bedrock"
       ? "Minecraft Bedrock"
       : `${activeLoader === "vanilla" ? "Minecraft" : activeLoader.charAt(0).toUpperCase() + activeLoader.slice(1)} ${draft.mcVersion}`);
-    const filtered = state.mcVersions.filter((v) => {
+    const filtered = appState.mcVersions.filter((v) => {
       if (v.versionType === "snapshot" && !draft.snapshots) return false;
       if ((v.versionType === "old_beta" || v.versionType === "old_alpha") && !draft.old) return false;
       if (draft.search && !v.id.toLowerCase().includes(draft.search.toLowerCase())) return false;
@@ -190,7 +190,7 @@ export async function openCreateInstanceModal(preselectedVersion = null) {
           </div>
         </div>
         <div class="modal-footer">
-          <div class="card-sub" style="font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(state.settings.instancesDir)}\\${esc(slugHint)}</div>
+          <div class="card-sub" style="font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(appState.settings.instancesDir)}\\${esc(slugHint)}</div>
           <div style="display:flex;gap:10px;">
             <button id="ci-cancel" class="btn">${t("cancel")}</button>
             <button id="ci-create" class="btn btn-primary">${t("createInstance")}</button>
@@ -249,8 +249,8 @@ export async function openCreateInstanceModal(preselectedVersion = null) {
         });
         await appActions.refreshBootstrap();
         closeModal();
-        state.tab = "instance";
-        state.subtab = "mods";
+        appState.tab = "instance";
+        appState.subtab = "mods";
         toast(t("instanceCreatedToast", { name: finalName }), "success");
         appActions.render();
       } catch (err) {
@@ -298,7 +298,7 @@ export function openEditInstanceModal(inst) {
       </div>
       <div class="field"><label class="field-label">${t("instanceNameLabel")}</label><input id="ei-name" class="input" value="${esc(inst.name)}" required></div>
       <div class="field-row" style="margin-bottom:12px;">
-        <div class="field" style="flex:1;margin:0;"><label class="field-label">${t("ramMbOverrideLabel")}</label><input id="ei-ram" type="number" class="input" value="${inst.ramMb ?? ""}" placeholder="${state.settings.maxRamMb}"></div>
+        <div class="field" style="flex:1;margin:0;"><label class="field-label">${t("ramMbOverrideLabel")}</label><input id="ei-ram" type="number" class="input" value="${inst.ramMb ?? ""}" placeholder="${appState.settings.maxRamMb}"></div>
         <div class="field" style="flex:1;margin:0;"><label class="field-label">${t("loaderVersionLabel")}</label><input id="ei-lver" class="input" value="${esc(inst.loaderVersion || "")}" placeholder="${esc(t("auto"))}"></div>
       </div>
       <div class="field"><label class="field-label">${t("customJavaOverride")}</label><input id="ei-java" class="input" value="${esc(inst.javaPath || "")}" placeholder="${esc(t("useGlobalJava"))}"></div>
@@ -431,9 +431,9 @@ export async function startModpackImportFlow() {
           overrideName: document.getElementById("im-name").value.trim()
         });
         await appActions.refreshBootstrap();
-        state.store.activeInstanceId = created.id;
+        appState.store.activeInstanceId = created.id;
         closeModal();
-        state.tab = "home";
+        appState.tab = "home";
         toast(t("importOkToast", { name: created.name }), "success");
         appActions.render();
       } catch (err) {

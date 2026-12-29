@@ -1,9 +1,11 @@
 import { invoke } from "../../api.js";
 import { ICONS } from "../../icons.js";
-import { state, activeInstance, appActions } from "../../core/state.js";
+import { appState, runtimeState, activeInstance, appActions } from "../../core/state.js";
 import { t, esc, fmtSize, fmtDate, fmtPlayTime, fmtRelativeTime, toast, safeCopy, instanceIconHtml, openInstanceFolder, requireMicrosoftAccount } from "../../core/utils.js";
 import { openModalSimple, closeModal } from "../../core/modal.js";
 import { renderHomeGridPage } from "../home.js";
+import { instanceState } from "./state.js";
+import { discoverState } from "../discover/state.js";
 import {
   getFilteredInstalledMods,
   getFilteredPacks,
@@ -17,30 +19,30 @@ export async function loadActiveInstanceDetails() {
   const inst = activeInstance();
   if (!inst) return;
   const instId = inst.id;
-  const sub = state.subtab;
+  const sub = appState.subtab;
   try {
     const logs = await invoke("get_instance_logs", { instanceId: instId });
     if (activeInstance()?.id !== instId) return;
-    state.logs[instId] = logs;
+    runtimeState.logs[instId] = logs;
     if (sub === "mods") {
       const mods = await invoke("list_installed_mods", { instanceId: instId });
-      if (activeInstance()?.id === instId && state.subtab === sub) state.installedMods = mods;
+      if (activeInstance()?.id === instId && appState.subtab === sub) instanceState.installedMods = mods;
     } else if (sub === "worlds") {
       const worlds = await invoke("list_worlds", { instanceId: instId });
-      if (activeInstance()?.id === instId && state.subtab === sub) state.worlds = worlds;
+      if (activeInstance()?.id === instId && appState.subtab === sub) instanceState.worlds = worlds;
     } else if (sub === "packs" || sub === "resourcepacks" || sub === "datapacks" || sub === "shaders") {
       const packs = await invoke("list_packs", { instanceId: instId });
-      if (activeInstance()?.id === instId && state.subtab === sub) state.packs = packs;
+      if (activeInstance()?.id === instId && appState.subtab === sub) instanceState.packs = packs;
     } else if (sub === "sync") {
       const [syncStatus, sharedOptionsText, instanceOptionsText] = await Promise.all([
         invoke("get_sync_status", { instanceId: instId }),
         invoke("read_shared_options"),
         invoke("read_instance_options", { instanceId: instId })
       ]);
-      if (activeInstance()?.id === instId && state.subtab === sub) {
-        state.syncStatus = syncStatus;
-        state.sharedOptionsText = sharedOptionsText;
-        state.instanceOptionsText = instanceOptionsText;
+      if (activeInstance()?.id === instId && appState.subtab === sub) {
+        instanceState.syncStatus = syncStatus;
+        instanceState.sharedOptionsText = sharedOptionsText;
+        instanceState.instanceOptionsText = instanceOptionsText;
       }
     }
   } catch (err) {
@@ -54,11 +56,11 @@ export function renderInstancePage() {
     return renderHomeGridPage();
   }
 
-  const isRunning = state.running.has(inst.id);
-  const isLaunching = state.launching.has(inst.id);
-  const isStopping = state.stopping.has(inst.id);
+  const isRunning = runtimeState.running.has(inst.id);
+  const isLaunching = runtimeState.launching.has(inst.id);
+  const isStopping = runtimeState.stopping.has(inst.id);
   const isBusy = isStopping || (isLaunching && !isRunning);
-  const prog = state.progress[inst.id];
+  const prog = runtimeState.progress[inst.id];
   const loaderLabel = inst.loader === "vanilla"
     ? "Vanilla"
     : `${inst.loader.charAt(0).toUpperCase() + inst.loader.slice(1)}${inst.loaderVersion ? " " + inst.loaderVersion : ""}`;
@@ -97,13 +99,13 @@ export function renderInstancePage() {
         </div>
 
         <div class="subtabs">
-          <button class="subtab ${state.subtab === "mods" ? "active" : ""}" data-subtab="mods">${ICONS.puzzle}<span>${t("mods")}</span></button>
-          <button class="subtab ${state.subtab === "resourcepacks" ? "active" : ""}" data-subtab="resourcepacks">${ICONS.palette}<span>${t("resourcePacks")}</span></button>
-          <button class="subtab ${state.subtab === "datapacks" ? "active" : ""}" data-subtab="datapacks">${ICONS.box}<span>${t("tabDatapacks")}</span></button>
-          <button class="subtab ${state.subtab === "shaders" ? "active" : ""}" data-subtab="shaders">${ICONS.sparkles}<span>${t("shadersTab")}</span></button>
-          <button class="subtab ${state.subtab === "worlds" ? "active" : ""}" data-subtab="worlds">${ICONS.globe}<span>${t("worlds")}</span></button>
-          <button class="subtab ${state.subtab === "sync" ? "active" : ""}" data-subtab="sync">${ICONS.sync}<span>${t("sync")}</span></button>
-          <button class="subtab ${state.subtab === "console" ? "active" : ""}" data-subtab="console">${ICONS.terminal}<span>${t("console")}</span></button>
+          <button class="subtab ${appState.subtab === "mods" ? "active" : ""}" data-subtab="mods">${ICONS.puzzle}<span>${t("mods")}</span></button>
+          <button class="subtab ${appState.subtab === "resourcepacks" ? "active" : ""}" data-subtab="resourcepacks">${ICONS.palette}<span>${t("resourcePacks")}</span></button>
+          <button class="subtab ${appState.subtab === "datapacks" ? "active" : ""}" data-subtab="datapacks">${ICONS.box}<span>${t("tabDatapacks")}</span></button>
+          <button class="subtab ${appState.subtab === "shaders" ? "active" : ""}" data-subtab="shaders">${ICONS.sparkles}<span>${t("shadersTab")}</span></button>
+          <button class="subtab ${appState.subtab === "worlds" ? "active" : ""}" data-subtab="worlds">${ICONS.globe}<span>${t("worlds")}</span></button>
+          <button class="subtab ${appState.subtab === "sync" ? "active" : ""}" data-subtab="sync">${ICONS.sync}<span>${t("sync")}</span></button>
+          <button class="subtab ${appState.subtab === "console" ? "active" : ""}" data-subtab="console">${ICONS.terminal}<span>${t("console")}</span></button>
         </div>
 
         <div>${renderInstanceSubtab(inst)}</div>
@@ -113,10 +115,10 @@ export function renderInstancePage() {
 }
 
 function renderInstanceSubtab(inst) {
-  const logLines = state.logs[inst.id] || [];
+  const logLines = runtimeState.logs[inst.id] || [];
 
-  if (state.subtab === "mods") {
-    const ic = state.ic;
+  if (appState.subtab === "mods") {
+    const ic = instanceState.ic;
     const rows = getFilteredInstalledMods();
     const shown = rows.slice(0, ic.visibleCount);
     const remaining = Math.max(0, rows.length - shown.length);
@@ -125,7 +127,7 @@ function renderInstanceSubtab(inst) {
         <div class="ic-controls">
           <div class="ic-search-wrap">
             ${ICONS.search}
-            <input id="ic-search" class="ic-search-input" placeholder="${esc(t("searchNMods", { n: state.installedMods.length }))}" value="${esc(ic.query)}">
+            <input id="ic-search" class="ic-search-input" placeholder="${esc(t("searchNMods", { n: instanceState.installedMods.length }))}" value="${esc(ic.query)}">
           </div>
           <select id="ic-sort" class="select" style="height:38px;">
             <option value="name" ${ic.sort === "name" ? "selected" : ""}>${t("sortName")}</option>
@@ -150,15 +152,15 @@ function renderInstanceSubtab(inst) {
     `;
   }
 
-  if (state.subtab === "worlds") {
-    const q = (state.ic.query || "").trim().toLowerCase();
-    const rows = (state.worlds || []).filter((w) => !q || w.folder.toLowerCase().includes(q));
+  if (appState.subtab === "worlds") {
+    const q = (instanceState.ic.query || "").trim().toLowerCase();
+    const rows = (instanceState.worlds || []).filter((w) => !q || w.folder.toLowerCase().includes(q));
     return `
       <div class="worlds-wrap">
         <div class="ic-controls">
           <div class="ic-search-wrap">
             ${ICONS.search}
-            <input id="worlds-search" class="ic-search-input" placeholder="${esc(t("searchNWorlds", { n: state.worlds.length }))}" value="${esc(state.ic.query || "")}">
+            <input id="worlds-search" class="ic-search-input" placeholder="${esc(t("searchNWorlds", { n: instanceState.worlds.length }))}" value="${esc(instanceState.ic.query || "")}">
           </div>
           <button type="button" id="btn-worlds-refresh" class="icon-square-btn" style="height:38px;width:38px;" title="${t("refresh")}">${ICONS.sync}</button>
           <button type="button" id="btn-worlds-folder" class="icon-square-btn" style="height:38px;width:38px;" title="${t("openFolder")}">${ICONS.folder}</button>
@@ -196,10 +198,10 @@ function renderInstanceSubtab(inst) {
     `;
   }
 
-  if (state.subtab === "resourcepacks" || state.subtab === "datapacks" || state.subtab === "shaders" || state.subtab === "packs") {
-    const ic = state.ic;
+  if (appState.subtab === "resourcepacks" || appState.subtab === "datapacks" || appState.subtab === "shaders" || appState.subtab === "packs") {
+    const ic = instanceState.ic;
     const discoverMap = { resourcepacks: "resourcepack", datapacks: "datapack", shaders: "shader", packs: "resourcepack" };
-    const discoverType = discoverMap[state.subtab] || "resourcepack";
+    const discoverType = discoverMap[appState.subtab] || "resourcepack";
     const rows = getFilteredPacks();
     const shown = rows.slice(0, ic.visibleCount);
     const remaining = Math.max(0, rows.length - shown.length);
@@ -221,8 +223,8 @@ function renderInstanceSubtab(inst) {
     `;
   }
 
-  if (state.subtab === "sync") {
-    const st = state.syncStatus;
+  if (appState.subtab === "sync") {
+    const st = instanceState.syncStatus;
     return `
       <div class="card">
         <div class="card-head" style="flex-wrap:wrap;">
@@ -261,7 +263,7 @@ function renderInstanceSubtab(inst) {
             <span>${t("sharedOptionsLabel")}</span>
             <button id="btn-save-shared-opts" class="btn" style="padding:5px 10px;font-size:11.5px;">${t("save")}</button>
           </div>
-          <textarea id="ta-shared-opts" class="textarea" style="min-height:170px;">${esc(state.sharedOptionsText)}</textarea>
+          <textarea id="ta-shared-opts" class="textarea" style="min-height:170px;">${esc(instanceState.sharedOptionsText)}</textarea>
         </div>
       </div>
     `;
@@ -272,19 +274,19 @@ function renderInstanceSubtab(inst) {
       <div class="card-head" style="flex-wrap:wrap;">
         <div class="toolbar">
           ${["ALL", "INFO", "WARN", "ERROR"].map((lvl) => `
-            <button class="btn ${state.consoleFilter.level === lvl ? "btn-primary" : ""}" style="padding:5px 11px;font-size:11.5px;" data-log-level="${lvl}">${lvl}</button>
+            <button class="btn ${instanceState.consoleFilter.level === lvl ? "btn-primary" : ""}" style="padding:5px 11px;font-size:11.5px;" data-log-level="${lvl}">${lvl}</button>
           `).join("")}
-          <input id="console-search" class="input" style="padding:6px 10px;width:200px;" placeholder="${esc(t("filterPlaceholder"))}" value="${esc(state.consoleFilter.query)}">
+          <input id="console-search" class="input" style="padding:6px 10px;width:200px;" placeholder="${esc(t("filterPlaceholder"))}" value="${esc(instanceState.consoleFilter.query)}">
         </div>
         <div class="toolbar">
           <button id="btn-log-copy" class="btn" style="padding:6px 10px;">${ICONS.copy}<span>${t("copy")}</span></button>
           <button id="btn-log-clear" class="btn btn-danger" style="padding:6px 10px;">${ICONS.trash}<span>${t("clear")}</span></button>
         </div>
       </div>
-      <div class="log-box tall js-live-log" data-filter-level="${state.consoleFilter.level}" data-filter-query="${esc(state.consoleFilter.query)}" data-autoscroll="${state.consoleFilter.autoScroll}">
+      <div class="log-box tall js-live-log" data-filter-level="${instanceState.consoleFilter.level}" data-filter-query="${esc(instanceState.consoleFilter.query)}" data-autoscroll="${instanceState.consoleFilter.autoScroll}">
         ${logLines.filter((line) => {
-    if (state.consoleFilter.level !== "ALL" && !line.includes(`[${state.consoleFilter.level}]`)) return false;
-    if (state.consoleFilter.query && !line.toLowerCase().includes(state.consoleFilter.query.toLowerCase())) return false;
+    if (instanceState.consoleFilter.level !== "ALL" && !line.includes(`[${instanceState.consoleFilter.level}]`)) return false;
+    if (instanceState.consoleFilter.query && !line.toLowerCase().includes(instanceState.consoleFilter.query.toLowerCase())) return false;
     return true;
   }).map((line) => {
     const lvl = line.includes("[ERROR]") ? "ERROR" : line.includes("[WARN]") ? "WARN" : "INFO";
@@ -301,7 +303,7 @@ export function bindInstanceEvents() {
   if (!inst) return;
 
   document.getElementById("btn-play-inst")?.addEventListener("click", async () => {
-    if (state.running.has(inst.id)) {
+    if (runtimeState.running.has(inst.id)) {
       try {
         await invoke("stop_instance", { instanceId: inst.id });
       } catch (err) {
@@ -311,12 +313,12 @@ export function bindInstanceEvents() {
     }
     if (!requireMicrosoftAccount(t("msRequiredPlay"))) return;
     try {
-      state.logs[inst.id] = [];
-      state.progress[inst.id] = { instanceId: inst.id, stage: "files", label: t("startingLabel"), percent: 2 };
+      runtimeState.logs[inst.id] = [];
+      runtimeState.progress[inst.id] = { instanceId: inst.id, stage: "files", label: t("startingLabel"), percent: 2 };
       appActions.render();
       await invoke("launch_instance", { instanceId: inst.id });
     } catch (err) {
-      delete state.progress[inst.id];
+      delete runtimeState.progress[inst.id];
       toast(String(err), "error");
       appActions.render();
     }
@@ -330,55 +332,55 @@ export function bindInstanceEvents() {
   document.querySelectorAll("[data-subtab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = btn.dataset.subtab;
-      if (state.subtab === next) return;
-      state.subtab = next;
-      state.ic.query = "";
-      state.ic.visibleCount = 100;
+      if (appState.subtab === next) return;
+      appState.subtab = next;
+      instanceState.ic.query = "";
+      instanceState.ic.visibleCount = 100;
       appActions.render();
       loadActiveInstanceDetails().then(() => {
-        if (state.tab === "instance" && state.subtab === next) appActions.render();
+        if (appState.tab === "instance" && appState.subtab === next) appActions.render();
       });
     });
   });
 
   document.getElementById("ic-search")?.addEventListener("input", (e) => {
-    state.ic.query = e.target.value;
-    state.ic.visibleCount = 100;
+    instanceState.ic.query = e.target.value;
+    instanceState.ic.visibleCount = 100;
     const box = document.getElementById("ic-table-body");
     if (box) {
       const rows = getFilteredInstalledMods();
-      const shown = rows.slice(0, state.ic.visibleCount);
+      const shown = rows.slice(0, instanceState.ic.visibleCount);
       box.innerHTML = renderInstalledModsRows(shown, Math.max(0, rows.length - shown.length));
       bindModRowActions(inst);
     }
   });
 
   document.getElementById("ic-sort")?.addEventListener("change", (e) => {
-    state.ic.sort = e.target.value;
+    instanceState.ic.sort = e.target.value;
     appActions.render();
   });
 
   document.getElementById("ic-refresh")?.addEventListener("click", () => {
     loadActiveInstanceDetails().then(() => {
-      if (state.tab === "instance" && state.subtab === "mods") appActions.render();
+      if (appState.tab === "instance" && appState.subtab === "mods") appActions.render();
     });
   });
 
   document.querySelectorAll("[data-ic-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const f = btn.dataset.icFilter;
-      state.ic.filter = state.ic.filter === f ? "all" : f;
+      instanceState.ic.filter = instanceState.ic.filter === f ? "all" : f;
       appActions.render();
     });
   });
 
   document.getElementById("ic-pack-search")?.addEventListener("input", (e) => {
-    state.ic.query = e.target.value;
-    state.ic.visibleCount = 100;
+    instanceState.ic.query = e.target.value;
+    instanceState.ic.visibleCount = 100;
     const box = document.getElementById("ic-pack-body");
     if (box) {
       const rows = getFilteredPacks();
-      const shown = rows.slice(0, state.ic.visibleCount);
+      const shown = rows.slice(0, instanceState.ic.visibleCount);
       box.innerHTML = renderPacksRows(shown, Math.max(0, rows.length - shown.length));
       bindPackRowActions(inst);
     }
@@ -402,25 +404,25 @@ export function bindInstanceEvents() {
 
   document.getElementById("btn-mod-browse")?.addEventListener("click", (e) => {
     const bType = e.currentTarget.dataset.browseType || "mod";
-    state.mr.targetId = inst.id;
-    state.mr.projectType = bType;
-    state.mr.query = "";
-    state.mr.detailHit = null;
-    state.mr.selectedCategories = [];
-    state.mr.versionFilterManual = false;
-    state.mr.loaderFilterManual = false;
-    state.mr.offset = 0;
-    state.mr.loading = true;
-    state.tab = "discover";
+    discoverState.targetId = inst.id;
+    discoverState.projectType = bType;
+    discoverState.query = "";
+    discoverState.detailHit = null;
+    discoverState.selectedCategories = [];
+    discoverState.versionFilterManual = false;
+    discoverState.loaderFilterManual = false;
+    discoverState.offset = 0;
+    discoverState.loading = true;
+    appState.tab = "discover";
     appActions.render();
     appActions.runModrinthSearch(0).then(() => {
-      if (state.tab === "discover") appActions.render();
+      if (appState.tab === "discover") appActions.render();
     });
   });
 
   document.getElementById("ic-pack-refresh")?.addEventListener("click", () => {
     loadActiveInstanceDetails().then(() => {
-      if (state.tab === "instance") appActions.render();
+      if (appState.tab === "instance") appActions.render();
     });
   });
 
@@ -429,11 +431,11 @@ export function bindInstanceEvents() {
   document.getElementById("btn-worlds-folder")?.addEventListener("click", () => openInstanceFolder(inst.id, "saves"));
   document.getElementById("btn-worlds-refresh")?.addEventListener("click", () => {
     loadActiveInstanceDetails().then(() => {
-      if (state.tab === "instance" && state.subtab === "worlds") appActions.render();
+      if (appState.tab === "instance" && appState.subtab === "worlds") appActions.render();
     });
   });
   document.getElementById("worlds-search")?.addEventListener("input", (e) => {
-    state.ic.query = e.target.value;
+    instanceState.ic.query = e.target.value;
     appActions.render();
     const inp = document.getElementById("worlds-search");
     if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
@@ -568,25 +570,25 @@ export function bindInstanceEvents() {
 
   document.querySelectorAll("[data-log-level]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.consoleFilter.level = btn.dataset.logLevel;
+      instanceState.consoleFilter.level = btn.dataset.logLevel;
       appActions.render();
     });
   });
 
   document.getElementById("console-search")?.addEventListener("input", (e) => {
-    state.consoleFilter.query = e.target.value;
+    instanceState.consoleFilter.query = e.target.value;
     const box = document.querySelector(".js-live-log");
     if (box) box.dataset.filterQuery = e.target.value;
   });
 
   document.getElementById("btn-log-copy")?.addEventListener("click", () => {
-    safeCopy((state.logs[inst.id] || []).join("\n"), t("logsCopiedToast"));
+    safeCopy((runtimeState.logs[inst.id] || []).join("\n"), t("logsCopiedToast"));
   });
 
   document.getElementById("btn-log-clear")?.addEventListener("click", async () => {
     try {
       await invoke("clear_instance_logs", { instanceId: inst.id });
-      state.logs[inst.id] = [];
+      runtimeState.logs[inst.id] = [];
       appActions.render();
     } catch (err) {
       toast(String(err), "error");

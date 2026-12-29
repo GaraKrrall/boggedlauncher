@@ -7,21 +7,33 @@ import {
   hasUnsavedChanges,
   highlightUnsavedBar
 } from "../settings.js";
-import { state, activeAccount, activeInstance, appActions } from "../core/state.js";
+import { appState, activeAccount, activeInstance, appActions } from "../core/state.js";
 import { t, esc, toast, instanceIconHtml, openInstanceFolder } from "../core/utils.js";
+import { discoverState } from "./discover/state.js";
+import { updaterState } from "../services/updater.js";
+
+export const shellState = {
+  accountMenuOpen: false
+};
+
+export function closeAccountMenu() {
+  if (!shellState.accountMenuOpen) return;
+  shellState.accountMenuOpen = false;
+  document.querySelector(".account-dropdown")?.remove();
+}
 
 export function getSettingsCtx() {
   return {
-    settings: state.settings,
-    system: state.system,
-    store: state.store,
-    updateInfo: state.updateInfo,
-    updateProgress: state.updateProgress,
+    settings: appState.settings,
+    system: appState.system,
+    store: appState.store,
+    updateInfo: updaterState.updateInfo,
+    updateProgress: updaterState.updateProgress,
     activeAccount: activeAccount(),
     t,
     toast,
     onSaved: (saved) => {
-      state.settings = saved;
+      appState.settings = saved;
       appActions.render();
     },
     onRunUpdateCheck: (showFeedback) => appActions.runUpdateCheck(showFeedback),
@@ -38,7 +50,7 @@ export function bindSettingsEvents() {
 }
 
 export function canLeaveSettings() {
-  if (state.tab === "settings" && hasUnsavedChanges()) {
+  if (appState.tab === "settings" && hasUnsavedChanges()) {
     toast(t("settingsUnsavedLeaveWarn"), "error");
     highlightUnsavedBar();
     return false;
@@ -49,10 +61,10 @@ export function canLeaveSettings() {
 export function renderSidebar() {
   const active = activeInstance();
   const acc = activeAccount();
-  const hasUpd = state.updateInfo?.updateAvailable;
-  const readyApply = state.updateReadyToApply;
-  const instancesHtml = state.store.instances.map((inst) => {
-    const isActive = active && active.id === inst.id && state.tab === "instance";
+  const hasUpd = updaterState.updateInfo?.updateAvailable;
+  const readyApply = updaterState.readyToApply;
+  const instancesHtml = appState.store.instances.map((inst) => {
+    const isActive = active && active.id === inst.id && appState.tab === "instance";
     return `
       <div class="rail-inst ${isActive ? "active" : ""}" data-select-inst="${esc(inst.id)}" data-ctx-inst="${esc(inst.id)}" title="${esc(inst.name)} · ${esc(inst.minecraftVersion)}">
         ${instanceIconHtml(inst)}
@@ -66,12 +78,12 @@ export function renderSidebar() {
 
   return `
     <aside class="sidebar">
-      <button type="button" class="rail-play-btn ${state.tab === "home" ? "active" : ""}" data-nav="home" title="${t("navHomeTooltip")}">${ICONS.playOutline}</button>
+      <button type="button" class="rail-play-btn ${appState.tab === "home" ? "active" : ""}" data-nav="home" title="${t("navHomeTooltip")}">${ICONS.playOutline}</button>
 
       <div class="rail-nav-group">
-        <button type="button" class="rail-btn ${state.tab === "discover" ? "active" : ""}" data-nav="discover" title="${t("navDiscover")}">${ICONS.compass}</button>
-        <button type="button" class="rail-btn ${state.tab === "wardrobe" ? "active" : ""}" data-nav="wardrobe" title="${t("navWardrobe")}">${ICONS.shirt}</button>
-        <button type="button" class="rail-btn ${state.tab === "screenshots" ? "active" : ""}" data-nav="screenshots" title="${t("navScreenshots")}">${ICONS.image}</button>
+        <button type="button" class="rail-btn ${appState.tab === "discover" ? "active" : ""}" data-nav="discover" title="${t("navDiscover")}">${ICONS.compass}</button>
+        <button type="button" class="rail-btn ${appState.tab === "wardrobe" ? "active" : ""}" data-nav="wardrobe" title="${t("navWardrobe")}">${ICONS.shirt}</button>
+        <button type="button" class="rail-btn ${appState.tab === "screenshots" ? "active" : ""}" data-nav="screenshots" title="${t("navScreenshots")}">${ICONS.image}</button>
       </div>
 
       <div class="rail-sep"></div>
@@ -86,10 +98,10 @@ export function renderSidebar() {
 
       <div class="rail-footer account-zone">
         ${readyApply ? `
-          <button type="button" id="btn-rail-restart-update" class="rail-btn rail-restart-btn" title="${esc(t("restartToUpdate", { ver: state.updateInfo?.latestVersion || "" }))}">${ICONS.sync}</button>
+          <button type="button" id="btn-rail-restart-update" class="rail-btn rail-restart-btn" title="${esc(t("restartToUpdate", { ver: updaterState.updateInfo?.latestVersion || "" }))}">${ICONS.sync}</button>
         ` : ""}
         <button type="button" id="btn-sidebar-import" class="rail-btn" title="${t("importModpack")}">${ICONS.download}</button>
-        <button type="button" class="rail-btn ${state.tab === "settings" ? "active" : ""}" data-nav="settings" title="${t("navSettings")}">
+        <button type="button" class="rail-btn ${appState.tab === "settings" ? "active" : ""}" data-nav="settings" title="${t("navSettings")}">
           ${ICONS.settings}
           ${(hasUpd && !readyApply) ? `<span class="rail-update-dot"></span>` : ""}
         </button>
@@ -110,11 +122,11 @@ export function renderAccountDropdown() {
   const dd = document.createElement("div");
   dd.className = "dropdown account-dropdown rail-dropdown";
   dd.innerHTML = `
-    ${state.store.accounts.map((a) => `
+    ${appState.store.accounts.map((a) => `
       <button class="dropdown-item" data-switch-acc="${esc(a.id)}">
         <span style="width:8px;height:8px;border-radius:50%;background:${a.id === active?.id ? "var(--green)" : "transparent"};border:1px solid var(--border-strong);"></span>
         <span class="acc-dropdown-name" style="flex:1;font-weight:${a.id === active?.id ? "700" : "500"};">${esc(a.username)}</span>
-        <span style="font-size:10px;color:var(--text-muted);">${a.kind === "microsoft" ? "MS" : "OFF"}</span>
+        <span style="font-size:10px;color:var(--text-muted);">MS</span>
       </button>
     `).join("")}
     <div class="dropdown-sep"></div>
@@ -129,7 +141,7 @@ export function renderAccountDropdown() {
       try {
         await invoke("select_account", { accountId: btn.dataset.switchAcc });
         await appActions.refreshBootstrap();
-        state.accountMenuOpen = false;
+        shellState.accountMenuOpen = false;
         appActions.render();
       } catch (err) {
         toast(String(err), "error");
@@ -138,10 +150,8 @@ export function renderAccountDropdown() {
   });
 
   dd.querySelector("#dd-add-account")?.addEventListener("click", () => {
-    state.accountMenuOpen = false;
-    state.showLogin = true;
-    state.loginMode = "main";
-    appActions.render();
+    shellState.accountMenuOpen = false;
+    appActions.openLoginScreen();
   });
 
   dd.querySelector("#dd-refresh-account")?.addEventListener("click", async () => {
@@ -159,7 +169,7 @@ export function renderAccountDropdown() {
     try {
       await invoke("remove_account", { accountId: active.id });
       await appActions.refreshBootstrap();
-      state.accountMenuOpen = false;
+      shellState.accountMenuOpen = false;
       appActions.render();
     } catch (err) {
       toast(String(err), "error");
@@ -188,7 +198,7 @@ export function openInstanceContextMenu(anchor, instId) {
     item.addEventListener("click", async () => {
       menu.remove();
       const act = item.dataset.c;
-      const inst = state.store.instances.find((i) => i.id === instId);
+      const inst = appState.store.instances.find((i) => i.id === instId);
       if (!inst) return;
       if (act === "edit") appActions.openEditInstanceModal(inst);
       if (act === "folder") openInstanceFolder(instId, null);
@@ -256,33 +266,31 @@ export function bindShellEvents() {
   document.querySelectorAll("[data-nav]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const nextTab = btn.dataset.nav;
-      if (nextTab === state.tab) return;
+      if (nextTab === appState.tab) return;
       if (!canLeaveSettings()) return;
-      if (nextTab === "settings" && state.tab !== "settings") {
-        resetSettingsDraft(state.settings);
+      if (nextTab === "settings" && appState.tab !== "settings") {
+        resetSettingsDraft(appState.settings);
       }
       if (nextTab === "discover") {
-        state.mr.detailHit = null;
-        state.mr.detail = null;
+        discoverState.detailHit = null;
+        discoverState.detail = null;
       }
-      state.tab = nextTab;
+      appState.tab = nextTab;
       appActions.render();
       appActions.ensureTabData(nextTab).then(() => {
-        if (state.tab === nextTab) appActions.render();
+        if (appState.tab === nextTab) appActions.render();
       }).catch(() => { });
     });
   });
 
   document.getElementById("btn-rail-account")?.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (!state.store?.accounts?.length) {
-      state.accountMenuOpen = false;
-      state.showLogin = true;
-      state.loginMode = "main";
-      appActions.render();
+    if (!appState.store?.accounts?.length) {
+      shellState.accountMenuOpen = false;
+      appActions.openLoginScreen();
       return;
     }
-    state.accountMenuOpen = !state.accountMenuOpen;
+    shellState.accountMenuOpen = !shellState.accountMenuOpen;
     renderAccountDropdown();
   });
 }

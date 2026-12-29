@@ -1,21 +1,33 @@
 import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
 import { SkinViewer3D, createDefaultSkinDataUrl, createBoggedCapeDataUrl, renderSkinPreview3D } from "../skin3d.js";
-import { state, activeAccount, appActions } from "../core/state.js";
+import { appState, activeAccount, appActions } from "../core/state.js";
 import { t, esc, toast, isMicrosoftSignedIn, requireMicrosoftAccount } from "../core/utils.js";
 import { openModalSimple, closeModal } from "../core/modal.js";
 
+const wardrobeState = {
+  skinViewer: null,
+  selectedSkinId: null,
+  appliedSkinId: null,
+  previewSkinUrl: null,
+  previewCapeUrl: null,
+  previewSlim: false,
+  viewerWalk: true,
+  viewerOuter: true,
+  filter: { query: "", collapsed: { saved: false, capes: false } }
+};
+
 export function disposeSkinViewer() {
-  if (state.skinViewer) {
-    state.skinViewer.dispose();
-    state.skinViewer = null;
+  if (wardrobeState.skinViewer) {
+    wardrobeState.skinViewer.dispose();
+    wardrobeState.skinViewer = null;
   }
 }
 
 function getAllCapes(acc) {
   return [
     ...(acc?.capes || []),
-    ...(state.store.customCapes || []).map((c) => ({
+    ...(appState.store.customCapes || []).map((c) => ({
       id: c.id,
       alias: c.name,
       url: c.dataUrl,
@@ -26,26 +38,26 @@ function getAllCapes(acc) {
 }
 
 function findAppliedSavedSkin(acc) {
-  const skins = state.store?.skins || [];
+  const skins = appState.store?.skins || [];
   if (acc?.localSkinPath) {
     const byPath = skins.find((s) => s.filePath && s.filePath === acc.localSkinPath);
     if (byPath) return byPath;
   }
-  if (state.appliedSkinId) {
-    const byId = skins.find((s) => s.id === state.appliedSkinId);
+  if (wardrobeState.appliedSkinId) {
+    const byId = skins.find((s) => s.id === wardrobeState.appliedSkinId);
     if (byId) return byId;
   }
   return null;
 }
 
 function hasPendingSkinApply() {
-  if (!state.selectedSkinId) return false;
-  const sk = (state.store?.skins || []).find((s) => s.id === state.selectedSkinId);
+  if (!wardrobeState.selectedSkinId) return false;
+  const sk = (appState.store?.skins || []).find((s) => s.id === wardrobeState.selectedSkinId);
   if (!sk) return false;
   const acc = activeAccount();
   const applied = findAppliedSavedSkin(acc);
   const currentVariant = acc?.skinVariant === "slim" ? "slim" : "classic";
-  const targetVariant = state.previewSlim ? "slim" : "classic";
+  const targetVariant = wardrobeState.previewSlim ? "slim" : "classic";
   if (applied && applied.id === sk.id && currentVariant === targetVariant) {
     return false;
   }
@@ -55,21 +67,21 @@ function hasPendingSkinApply() {
 function syncWardrobeSelectionWithAccount() {
   const acc = activeAccount();
   const applied = findAppliedSavedSkin(acc);
-  if (!state.selectedSkinId && applied) {
-    state.selectedSkinId = applied.id;
-    state.previewSkinUrl = applied.dataUrl;
-    state.previewSlim = acc?.skinVariant === "slim" || applied.variant === "slim";
-  } else if (!state.selectedSkinId && acc?.skinVariant) {
-    state.previewSlim = acc.skinVariant === "slim";
+  if (!wardrobeState.selectedSkinId && applied) {
+    wardrobeState.selectedSkinId = applied.id;
+    wardrobeState.previewSkinUrl = applied.dataUrl;
+    wardrobeState.previewSlim = acc?.skinVariant === "slim" || applied.variant === "slim";
+  } else if (!wardrobeState.selectedSkinId && acc?.skinVariant) {
+    wardrobeState.previewSlim = acc.skinVariant === "slim";
   }
 }
 
 function renderWardrobeSectionsHtml() {
   const acc = activeAccount();
-  const wf = state.wardrobeFilter || { query: "", collapsed: {} };
+  const wf = wardrobeState.filter;
   const q = (wf.query || "").trim().toLowerCase();
 
-  const savedSkins = (state.store.skins || []).filter((s) => !q || s.name.toLowerCase().includes(q));
+  const savedSkins = (appState.store.skins || []).filter((s) => !q || s.name.toLowerCase().includes(q));
   const allCapes = getAllCapes(acc).filter((c) => !q || (c.alias || "").toLowerCase().includes(q));
 
   const savedCollapsed = Boolean(wf.collapsed?.saved);
@@ -86,7 +98,7 @@ function renderWardrobeSectionsHtml() {
           ? `<div class="wd-empty-inline">${t("noSkinsHint")}</div>`
           : `<div class="wd-skin-grid">
               ${savedSkins.map((sk) => {
-                const active = state.selectedSkinId === sk.id;
+                const active = wardrobeState.selectedSkinId === sk.id;
                 return `
                   <div class="wd-skin-card ${active ? "active" : ""}" data-select-skin="${esc(sk.id)}" title="${esc(sk.name)}">
                     ${active ? `<span class="wd-check-badge">${ICONS.check}</span>` : ""}
@@ -133,7 +145,7 @@ export function renderWardrobePage() {
   syncWardrobeSelectionWithAccount();
   const acc = activeAccount();
   const signedIn = isMicrosoftSignedIn();
-  const wf = state.wardrobeFilter || { query: "", collapsed: {} };
+  const wf = wardrobeState.filter;
   const showApply = signedIn && hasPendingSkinApply();
 
   return `
@@ -169,9 +181,9 @@ export function renderWardrobePage() {
           <div class="wd-drag-hint">${ICONS.arrowLeft} ${t("dragToRotate")}</div>
 
           <div class="wd-stage-controls">
-            <button type="button" id="btn-vw-walk" class="wd-ctrl-pill ${state.viewerWalk ? "active" : ""}">${t("viewerWalk")}</button>
-            <button type="button" id="btn-vw-outer" class="wd-ctrl-pill ${state.viewerOuter ? "active" : ""}">${t("viewerOuter")}</button>
-            <button type="button" id="btn-vw-slim" class="wd-ctrl-pill ${state.previewSlim ? "active" : ""}">${state.previewSlim ? "Slim" : "Classic"}</button>
+            <button type="button" id="btn-vw-walk" class="wd-ctrl-pill ${wardrobeState.viewerWalk ? "active" : ""}">${t("viewerWalk")}</button>
+            <button type="button" id="btn-vw-outer" class="wd-ctrl-pill ${wardrobeState.viewerOuter ? "active" : ""}">${t("viewerOuter")}</button>
+            <button type="button" id="btn-vw-slim" class="wd-ctrl-pill ${wardrobeState.previewSlim ? "active" : ""}">${wardrobeState.previewSlim ? "Slim" : "Classic"}</button>
             <button type="button" id="btn-vw-flip" class="wd-ctrl-pill">${t("viewerFlip")}</button>
           </div>
 
@@ -188,7 +200,7 @@ export function renderWardrobePage() {
 
 function hydrateWardrobeThumbnails() {
   const skinLookup = new Map();
-  for (const sk of state.store.skins || []) skinLookup.set(sk.id, sk);
+  for (const sk of appState.store.skins || []) skinLookup.set(sk.id, sk);
 
   document.querySelectorAll("[data-wd-thumb]").forEach((img) => {
     const id = img.dataset.wdThumb;
@@ -237,7 +249,7 @@ function bindWardrobeSectionEvents() {
   document.querySelectorAll("[data-wd-toggle]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const key = btn.dataset.wdToggle;
-      state.wardrobeFilter.collapsed[key] = !state.wardrobeFilter.collapsed[key];
+      wardrobeState.filter.collapsed[key] = !wardrobeState.filter.collapsed[key];
       redrawSections();
     });
   });
@@ -246,19 +258,19 @@ function bindWardrobeSectionEvents() {
     el.addEventListener("click", (e) => {
       if (e.target.closest("[data-del-skin]")) return;
       const id = el.dataset.selectSkin;
-      const sk = (state.store.skins || []).find((s) => s.id === id);
+      const sk = (appState.store.skins || []).find((s) => s.id === id);
       if (!sk) return;
 
-      state.selectedSkinId = sk.id;
-      state.previewSkinUrl = sk.dataUrl;
-      state.previewSlim = sk.variant === "slim";
+      wardrobeState.selectedSkinId = sk.id;
+      wardrobeState.previewSkinUrl = sk.dataUrl;
+      wardrobeState.previewSlim = sk.variant === "slim";
 
-      state.skinViewer?.setSlim(state.previewSlim);
-      state.skinViewer?.setSkin(sk.dataUrl);
+      wardrobeState.skinViewer?.setSlim(wardrobeState.previewSlim);
+      wardrobeState.skinViewer?.setSkin(sk.dataUrl);
       const slimBtn = document.getElementById("btn-vw-slim");
       if (slimBtn) {
-        slimBtn.textContent = state.previewSlim ? "Slim" : "Classic";
-        slimBtn.classList.toggle("active", state.previewSlim);
+        slimBtn.textContent = wardrobeState.previewSlim ? "Slim" : "Classic";
+        slimBtn.classList.toggle("active", wardrobeState.previewSlim);
       }
       document.querySelectorAll("[data-select-skin]").forEach((card) => {
         const isMe = card.dataset.selectSkin === sk.id;
@@ -279,8 +291,8 @@ function bindWardrobeSectionEvents() {
       try {
         await invoke("delete_skin", { skinId: btn.dataset.delSkin });
         await appActions.refreshBootstrap();
-        if (state.selectedSkinId === btn.dataset.delSkin) state.selectedSkinId = null;
-        if (state.appliedSkinId === btn.dataset.delSkin) state.appliedSkinId = null;
+        if (wardrobeState.selectedSkinId === btn.dataset.delSkin) wardrobeState.selectedSkinId = null;
+        if (wardrobeState.appliedSkinId === btn.dataset.delSkin) wardrobeState.appliedSkinId = null;
         redrawSections();
         syncApplyButton();
       } catch (err) {
@@ -326,11 +338,11 @@ function bindWardrobeSectionEvents() {
       try {
         await invoke("set_active_cape", { capeId, isLocal });
         const capeUrl = el.dataset.capeUrl;
-        state.previewCapeUrl = capeUrl;
+        wardrobeState.previewCapeUrl = capeUrl;
         const resolved = capeUrl.startsWith("data:")
           ? capeUrl
           : await invoke("fetch_texture_data_url", { target: capeUrl }).catch(() => null);
-        state.skinViewer?.setCape(resolved || null);
+        wardrobeState.skinViewer?.setCape(resolved || null);
         await appActions.refreshBootstrap();
         toast(t("capeActivatedToast"), "success");
         redrawSections();
@@ -344,8 +356,8 @@ function bindWardrobeSectionEvents() {
     if (!requireMicrosoftAccount(t("msRequiredWardrobe"))) return;
     try {
       await invoke("set_active_cape", { capeId: null, isLocal: acc?.kind !== "microsoft" });
-      state.previewCapeUrl = null;
-      state.skinViewer?.setCape(null);
+      wardrobeState.previewCapeUrl = null;
+      wardrobeState.skinViewer?.setCape(null);
       await appActions.refreshBootstrap();
       toast(t("capeHiddenToast"), "info");
       redrawSections();
@@ -360,10 +372,10 @@ export function bindWardrobeEvents() {
   const acc = activeAccount();
 
   if (canvas) {
-    state.skinViewer = new SkinViewer3D(canvas, {
-      walk: state.viewerWalk,
-      outer: state.viewerOuter,
-      slim: state.previewSlim,
+    wardrobeState.skinViewer = new SkinViewer3D(canvas, {
+      walk: wardrobeState.viewerWalk,
+      outer: wardrobeState.viewerOuter,
+      slim: wardrobeState.previewSlim,
       zoom: 78
     });
   }
@@ -372,38 +384,36 @@ export function bindWardrobeEvents() {
   bindWardrobeSectionEvents();
 
   document.getElementById("wd-search")?.addEventListener("input", (e) => {
-    state.wardrobeFilter.query = e.target.value;
+    wardrobeState.filter.query = e.target.value;
     redrawSections();
   });
 
   document.getElementById("btn-vw-walk")?.addEventListener("click", (e) => {
-    state.viewerWalk = !state.viewerWalk;
-    if (state.skinViewer) state.skinViewer.walk = state.viewerWalk;
-    e.currentTarget.classList.toggle("active", state.viewerWalk);
+    wardrobeState.viewerWalk = !wardrobeState.viewerWalk;
+    if (wardrobeState.skinViewer) wardrobeState.skinViewer.walk = wardrobeState.viewerWalk;
+    e.currentTarget.classList.toggle("active", wardrobeState.viewerWalk);
   });
 
   document.getElementById("btn-vw-outer")?.addEventListener("click", (e) => {
-    state.viewerOuter = !state.viewerOuter;
-    if (state.skinViewer) state.skinViewer.outer = state.viewerOuter;
-    e.currentTarget.classList.toggle("active", state.viewerOuter);
+    wardrobeState.viewerOuter = !wardrobeState.viewerOuter;
+    if (wardrobeState.skinViewer) wardrobeState.skinViewer.outer = wardrobeState.viewerOuter;
+    e.currentTarget.classList.toggle("active", wardrobeState.viewerOuter);
   });
 
   document.getElementById("btn-vw-slim")?.addEventListener("click", (e) => {
-    state.previewSlim = !state.previewSlim;
-    state.skinViewer?.setSlim(state.previewSlim);
-    e.currentTarget.textContent = state.previewSlim ? "Slim" : "Classic";
-    e.currentTarget.classList.toggle("active", state.previewSlim);
+    wardrobeState.previewSlim = !wardrobeState.previewSlim;
+    wardrobeState.skinViewer?.setSlim(wardrobeState.previewSlim);
+    e.currentTarget.textContent = wardrobeState.previewSlim ? "Slim" : "Classic";
+    e.currentTarget.classList.toggle("active", wardrobeState.previewSlim);
     syncApplyButton();
   });
 
   document.getElementById("btn-vw-flip")?.addEventListener("click", () => {
-    state.skinViewer?.flipView();
+    wardrobeState.skinViewer?.flipView();
   });
 
   document.getElementById("btn-wd-signin")?.addEventListener("click", () => {
-    state.showLogin = true;
-    state.loginMode = "main";
-    appActions.render();
+    appActions.openLoginScreen();
   });
 
   document.getElementById("btn-upload-skin")?.addEventListener("click", () => {
@@ -428,15 +438,15 @@ export function bindWardrobeEvents() {
         const added = await invoke("pick_and_add_skin", { name, variant });
         if (added) {
           await appActions.refreshBootstrap();
-          state.selectedSkinId = added.id;
-          state.previewSkinUrl = added.dataUrl;
-          state.previewSlim = added.variant === "slim";
-          state.skinViewer?.setSlim(state.previewSlim);
-          state.skinViewer?.setSkin(added.dataUrl);
+          wardrobeState.selectedSkinId = added.id;
+          wardrobeState.previewSkinUrl = added.dataUrl;
+          wardrobeState.previewSlim = added.variant === "slim";
+          wardrobeState.skinViewer?.setSlim(wardrobeState.previewSlim);
+          wardrobeState.skinViewer?.setSkin(added.dataUrl);
           const slimBtn = document.getElementById("btn-vw-slim");
           if (slimBtn) {
-            slimBtn.textContent = state.previewSlim ? "Slim" : "Classic";
-            slimBtn.classList.toggle("active", state.previewSlim);
+            slimBtn.textContent = wardrobeState.previewSlim ? "Slim" : "Classic";
+            slimBtn.classList.toggle("active", wardrobeState.previewSlim);
           }
           toast(t("skinAddedToast"), "success");
           redrawSections();
@@ -453,12 +463,12 @@ export function bindWardrobeEvents() {
     const btn = e.currentTarget;
     btn.disabled = true;
     try {
-      const appliedId = state.selectedSkinId;
+      const appliedId = wardrobeState.selectedSkinId;
       await invoke("apply_skin", {
         skinId: appliedId,
-        variant: state.previewSlim ? "slim" : "classic"
+        variant: wardrobeState.previewSlim ? "slim" : "classic"
       });
-      state.appliedSkinId = appliedId;
+      wardrobeState.appliedSkinId = appliedId;
       await appActions.refreshBootstrap();
       toast(t("skinAppliedToast"), "success");
       syncApplyButton();
@@ -469,10 +479,10 @@ export function bindWardrobeEvents() {
     }
   });
 
-  const viewer = state.skinViewer;
+  const viewer = wardrobeState.skinViewer;
   if (viewer) {
     (async () => {
-      let skinSrc = state.previewSkinUrl;
+      let skinSrc = wardrobeState.previewSkinUrl;
       if (!skinSrc) {
         if (acc?.localSkinPath) {
           skinSrc = await invoke("fetch_texture_data_url", { target: acc.localSkinPath }).catch(() => null);
@@ -484,9 +494,9 @@ export function bindWardrobeEvents() {
         viewer.setSkin(skinSrc || createDefaultSkinDataUrl());
       }
 
-      let capeSrc = state.previewCapeUrl;
+      let capeSrc = wardrobeState.previewCapeUrl;
       if (!capeSrc && acc?.activeCapeId) {
-        const localC = (state.store?.customCapes || []).find((c) => c.id === acc.activeCapeId);
+        const localC = (appState.store?.customCapes || []).find((c) => c.id === acc.activeCapeId);
         const msC = acc.capes?.find((c) => c.id === acc.activeCapeId);
         if (localC) capeSrc = localC.dataUrl;
         else if (msC?.url) capeSrc = await invoke("fetch_texture_data_url", { target: msC.url }).catch(() => null);
