@@ -526,7 +526,7 @@ del "%~f0"
     let dst_clean = strip_verbatim_prefix(&current_exe);
     let script_clean = strip_verbatim_prefix(&script_path);
 
-    let mut cmd = std::process::Command::new("cmd.exe");
+    let mut cmd = std::process::Command::new(crate::config::windows_system_binary(r"System32\cmd.exe"));
     cmd.args(["/D", "/C", &script_clean])
         .env("BOGGED_UPDATE_SRC", src_clean)
         .env("BOGGED_UPDATE_DST", dst_clean)

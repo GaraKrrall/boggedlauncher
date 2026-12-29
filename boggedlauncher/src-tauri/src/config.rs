@@ -710,11 +710,19 @@ pub fn apply_no_window_tokio(cmd: &mut tokio::process::Command) {
     let _ = cmd;
 }
 
+#[cfg(windows)]
+pub fn windows_system_binary(rel_from_sysroot: &str) -> PathBuf {
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    PathBuf::from(sys_root).join(rel_from_sysroot)
+}
+
 pub fn open_path_in_os(path: &Path) -> LResult<()> {
     #[cfg(windows)]
     {
-        let mut cmd = std::process::Command::new("explorer.exe");
-        cmd.arg(path);
+        let clean = path.to_string_lossy();
+        let stripped = clean.strip_prefix(r"\\?\").unwrap_or(&clean);
+        let mut cmd = std::process::Command::new(windows_system_binary("explorer.exe"));
+        cmd.arg(stripped);
         cmd.spawn()?;
         return Ok(());
     }
@@ -741,7 +749,7 @@ pub fn open_url_in_os(url: &str) -> LResult<()> {
     let safe_url = parsed.as_str();
     #[cfg(windows)]
     {
-        let mut cmd = std::process::Command::new("rundll32.exe");
+        let mut cmd = std::process::Command::new(windows_system_binary(r"System32\rundll32.exe"));
         cmd.args(["url.dll,FileProtocolHandler", safe_url]);
         apply_no_window(&mut cmd);
         cmd.spawn()?;
