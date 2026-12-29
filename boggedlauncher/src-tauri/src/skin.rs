@@ -171,6 +171,19 @@ pub fn add_skin_to_library(state: &AppState, name: String, variant: String, file
     Ok(entry)
 }
 
+fn canonical_inside_wardrobe(state: &AppState, raw_path: &str) -> LResult<std::path::PathBuf> {
+    let wardrobe_canon = fs::canonicalize(state.wardrobe_dir())
+        .map_err(|_| LauncherError::Message("Wardrobe directory unavailable.".to_string()))?;
+    let canon = fs::canonicalize(Path::new(raw_path))
+        .map_err(|_| LauncherError::Message("Wardrobe file not found.".to_string()))?;
+    if !canon.starts_with(&wardrobe_canon) {
+        return Err(LauncherError::Message(
+            "Access outside wardrobe directory is denied.".to_string(),
+        ));
+    }
+    Ok(canon)
+}
+
 pub fn delete_skin_from_library(state: &AppState, skin_id: &str) -> LResult<()> {
     let removed = {
         let mut store = state.store.lock();
@@ -178,7 +191,9 @@ pub fn delete_skin_from_library(state: &AppState, skin_id: &str) -> LResult<()> 
         pos.map(|idx| store.skins.remove(idx))
     };
     if let Some(entry) = removed {
-        let _ = fs::remove_file(entry.file_path);
+        if let Ok(canon) = canonical_inside_wardrobe(state, &entry.file_path) {
+            let _ = fs::remove_file(canon);
+        }
         state.save_store()?;
     }
     Ok(())
@@ -227,7 +242,9 @@ pub fn delete_cape_from_library(state: &AppState, cape_id: &str) -> LResult<()> 
         pos.map(|idx| store.custom_capes.remove(idx))
     };
     if let Some(entry) = removed {
-        let _ = fs::remove_file(entry.file_path);
+        if let Ok(canon) = canonical_inside_wardrobe(state, &entry.file_path) {
+            let _ = fs::remove_file(canon);
+        }
         state.save_store()?;
     }
     Ok(())
@@ -267,7 +284,12 @@ pub async fn apply_skin_for_active(state: &AppState, skin_id: &str, variant: &st
     }
 
     let v = if variant == "slim" { "slim" } else { "classic" };
-    let png_bytes = fs::read(&skin.file_path)?;
+    let skin_canon = canonical_inside_wardrobe(state, &skin.file_path)?;
+    let meta = fs::metadata(&skin_canon)?;
+    if !meta.is_file() || meta.len() as usize > MAX_TEXTURE_BYTES {
+        return Err(LauncherError::Message("Invalid or oversized skin file.".to_string()));
+    }
+    let png_bytes = fs::read(&skin_canon)?;
     let avatar = generate_avatar_data_url(&png_bytes)?;
 
     let part = Part::bytes(png_bytes)

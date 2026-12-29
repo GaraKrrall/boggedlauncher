@@ -1,7 +1,7 @@
 import { invoke } from "../../api.js";
 import { ICONS } from "../../icons.js";
 import { appState, runtimeState, activeInstance, appActions } from "../../core/state.js";
-import { t, esc, fmtSize, fmtDate, fmtPlayTime, fmtRelativeTime, toast, safeCopy, instanceIconHtml, openInstanceFolder, requireMicrosoftAccount } from "../../core/utils.js";
+import { t, esc, fmtSize, fmtDate, fmtPlayTime, fmtRelativeTime, toast, safeCopy, instanceIconHtml, openInstanceFolder, requireMicrosoftAccount, safeImgUrl } from "../../core/utils.js";
 import { openModalSimple, closeModal } from "../../core/modal.js";
 import { renderHomeGridPage } from "../home.js";
 import { instanceState } from "./state.js";
@@ -174,7 +174,7 @@ function renderInstanceSubtab(inst) {
           return `
                   <div class="world-row">
                     <div class="world-left">
-                      <div class="world-thumb">${w.iconDataUrl ? `<img src="${esc(w.iconDataUrl)}" alt="">` : ICONS.globe}</div>
+                      <div class="world-thumb">${safeImgUrl(w.iconDataUrl) ? `<img src="${esc(safeImgUrl(w.iconDataUrl))}" alt="">` : ICONS.globe}</div>
                       <div style="min-width:0;">
                         <div class="world-title-line">
                           <span class="world-name">${esc(w.folder)}</span>

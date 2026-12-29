@@ -76,6 +76,17 @@ pub fn save_settings(state: State<'_, AppState>, mut settings: AppSettings) -> L
     if !settings.java_path.trim().is_empty() {
         crate::config::validate_java_executable(&settings.java_path)?;
     }
+    let inst_dir_trimmed = settings.instances_dir.trim().to_string();
+    if inst_dir_trimmed.is_empty() || inst_dir_trimmed.contains('\0') {
+        return Err(LauncherError::Message("Invalid instances directory path.".to_string()));
+    }
+    let inst_path = PathBuf::from(&inst_dir_trimmed);
+    if inst_path.parent().is_none() {
+        return Err(LauncherError::Message(
+            "Instances directory cannot be a filesystem root.".to_string(),
+        ));
+    }
+    settings.instances_dir = inst_dir_trimmed;
     settings.concurrent_downloads = settings.concurrent_downloads.clamp(1, 16);
     settings.min_ram_mb = settings.min_ram_mb.clamp(256, 131072);
     settings.max_ram_mb = settings.max_ram_mb.clamp(512, 131072).max(settings.min_ram_mb);
@@ -532,19 +543,47 @@ pub async fn install_modrinth_modpack(
 }
 
 #[tauri::command]
-pub async fn pick_modpack_file() -> LResult<Option<String>> {
+pub async fn pick_modpack_file(state: State<'_, AppState>) -> LResult<Option<String>> {
     let picked = tokio::task::spawn_blocking(|| {
         rfd::FileDialog::new()
             .add_filter("Modpack", &["modpack", "mrpack"])
             .pick_file()
     })
     .await?;
-    Ok(picked.map(|p| p.to_string_lossy().to_string()))
+    if let Some(p) = picked {
+        if let Ok(canon) = std::fs::canonicalize(&p) {
+            state.allowed_modpack_paths.lock().insert(canon.clone());
+            return Ok(Some(canon.to_string_lossy().to_string()));
+        }
+        return Ok(Some(p.to_string_lossy().to_string()));
+    }
+    Ok(None)
+}
+
+fn verify_allowed_modpack_path(state: &AppState, raw: &str) -> LResult<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.starts_with(r"\\") {
+        return Err(LauncherError::Message("Invalid modpack file path.".to_string()));
+    }
+    let canon = std::fs::canonicalize(PathBuf::from(trimmed))
+        .map_err(|_| LauncherError::Message("Modpack file not found.".to_string()))?;
+    if state.allowed_modpack_paths.lock().contains(&canon) {
+        return Ok(canon);
+    }
+    if let Ok(cache_canon) = std::fs::canonicalize(state.data_dir().join("cache")) {
+        if canon.starts_with(&cache_canon) {
+            return Ok(canon);
+        }
+    }
+    Err(LauncherError::Message(
+        "Modpack file must be selected via the file dialog.".to_string(),
+    ))
 }
 
 #[tauri::command]
-pub fn inspect_modpack_file(path: String) -> LResult<ModpackPreview> {
-    crate::modpack::inspect_modpack(&PathBuf::from(path))
+pub fn inspect_modpack_file(state: State<'_, AppState>, path: String) -> LResult<ModpackPreview> {
+    let safe_path = verify_allowed_modpack_path(&state, &path)?;
+    crate::modpack::inspect_modpack(&safe_path)
 }
 
 #[tauri::command]
@@ -554,7 +593,8 @@ pub async fn import_modpack_file(
     path: String,
     override_name: Option<String>,
 ) -> LResult<InstanceConfig> {
-    crate::modpack::import_modpack(&app, &state, &PathBuf::from(path), override_name).await
+    let safe_path = verify_allowed_modpack_path(&state, &path)?;
+    crate::modpack::import_modpack(&app, &state, &safe_path, override_name).await
 }
 
 #[tauri::command]
@@ -629,6 +669,9 @@ pub fn read_shared_options(state: State<'_, AppState>) -> LResult<String> {
 
 #[tauri::command]
 pub fn write_shared_options(state: State<'_, AppState>, content: String) -> LResult<()> {
+    if content.len() > 512 * 1024 || content.contains('\0') {
+        return Err(LauncherError::Message("Shared options content exceeds size limit or contains invalid bytes.".to_string()));
+    }
     crate::sync::write_shared_options_text(&state, &content)
 }
 

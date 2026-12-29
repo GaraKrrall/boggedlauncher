@@ -2,7 +2,7 @@ import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
 import { SkinViewer3D, createDefaultSkinDataUrl, createBoggedCapeDataUrl, renderSkinPreview3D } from "../skin3d.js";
 import { appState, activeAccount, appActions } from "../core/state.js";
-import { t, esc, toast, isMicrosoftSignedIn, requireMicrosoftAccount } from "../core/utils.js";
+import { t, esc, toast, isMicrosoftSignedIn, requireMicrosoftAccount, safeImgUrl } from "../core/utils.js";
 import { openModalSimple, closeModal } from "../core/modal.js";
 
 const wardrobeState = {
@@ -104,7 +104,7 @@ function renderWardrobeSectionsHtml() {
                     ${active ? `<span class="wd-check-badge">${ICONS.check}</span>` : ""}
                     <button type="button" class="wd-del-btn" data-del-skin="${esc(sk.id)}" title="${t("delete")}">${ICONS.trash}</button>
                     <div class="wd-skin-thumb">
-                      <img data-wd-thumb="${esc(sk.id)}" data-wd-slim="${sk.variant === "slim" ? "1" : "0"}" src="${esc(sk.avatarDataUrl || sk.dataUrl)}" alt="${esc(sk.name)}">
+                      <img data-wd-thumb="${esc(sk.id)}" data-wd-slim="${sk.variant === "slim" ? "1" : "0"}" src="${esc(safeImgUrl(sk.avatarDataUrl || sk.dataUrl))}" alt="${esc(sk.name)}">
                     </div>
                   </div>
                 `;

@@ -38,16 +38,35 @@ fn emit_stage(app: &AppHandle, instance_id: &str, stage: &str, label: &str, perc
     );
 }
 
+fn scrub_sensitive_log_line(state: &AppState, line: String) -> String {
+    let mut scrubbed = line;
+    let tokens: Vec<String> = state
+        .store
+        .lock()
+        .accounts
+        .iter()
+        .filter(|a| a.access_token.len() >= 12)
+        .map(|a| a.access_token.clone())
+        .collect();
+    for tok in tokens {
+        if scrubbed.contains(&tok) {
+            scrubbed = scrubbed.replace(&tok, "[REDACTED]");
+        }
+    }
+    scrubbed
+}
+
 fn emit_log(app: &AppHandle, state: &AppState, instance_id: &str, level: &str, line: String) {
+    let safe_line = scrub_sensitive_log_line(state, line);
     let ts = Local::now().format("%H:%M:%S").to_string();
-    let formatted = format!("[{ts}] [{level}] {line}");
+    let formatted = format!("[{ts}] [{level}] {safe_line}");
     state.append_log(instance_id, formatted);
     let _ = app.emit(
         "game-log",
         LogEvent {
             instance_id: instance_id.to_string(),
             level: level.to_string(),
-            line,
+            line: safe_line,
             timestamp: ts,
         },
     );

@@ -187,6 +187,7 @@ pub struct AppState {
     pub running: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
     pub logs: Mutex<HashMap<String, Vec<String>>>,
     pub auth_cancel: broadcast::Sender<()>,
+    pub allowed_modpack_paths: Mutex<std::collections::HashSet<PathBuf>>,
 }
 
 impl AppState {
@@ -217,6 +218,7 @@ impl AppState {
             running: Mutex::new(HashMap::new()),
             logs: Mutex::new(HashMap::new()),
             auth_cancel,
+            allowed_modpack_paths: Mutex::new(std::collections::HashSet::new()),
         })
     }
 

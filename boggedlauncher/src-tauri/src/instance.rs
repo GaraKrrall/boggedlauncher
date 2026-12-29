@@ -321,12 +321,17 @@ pub fn list_worlds(state: &AppState, instance_id: &str) -> LResult<Vec<WorldItem
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let icon_path = p.join("icon.png");
-        let icon_data_url = if icon_path.is_file() {
-            fs::read(&icon_path).ok().map(|bytes| {
-                use base64::Engine;
-                let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                format!("data:image/png;base64,{b64}")
-            })
+        let icon_data_url = if icon_path.is_file()
+            && !fs::symlink_metadata(&icon_path).map(|m| m.file_type().is_symlink()).unwrap_or(true)
+            && fs::metadata(&icon_path).map(|m| m.len() <= 2 * 1024 * 1024).unwrap_or(false)
+        {
+            fs::read(&icon_path)
+                .ok()
+                .filter(|bytes| image::guess_format(bytes).ok() == Some(image::ImageFormat::Png))
+                .map(|bytes| {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    format!("data:image/png;base64,{b64}")
+                })
         } else {
             None
         };
