@@ -97,7 +97,7 @@ function calcDiffCount() {
     "windowWidth", "windowHeight", "jvmArgs",
     "language", "accentTheme", "instancesDir",
     "concurrentDownloads", "closeOnLaunch", "fullscreen",
-    "globalSyncEnabled", "msClientId", "githubRepo", "autoCheckUpdates"
+    "globalSyncEnabled", "msClientId", "autoCheckUpdates", "telemetryEnabled"
   ];
   for (const k of keys) {
     if (String(baseline[k] ?? "") !== String(draft[k] ?? "")) diff++;
@@ -119,10 +119,6 @@ function getValidation(t) {
   const h = Number(draft.windowHeight);
   if (!Number.isFinite(w) || !Number.isFinite(h) || w < 320 || h < 240) {
     errors.res = t("resInvalid");
-  }
-  const repo = String(draft.githubRepo || "").trim();
-  if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-    errors.repo = t("setGhRepoInvalid");
   }
   return errors;
 }
@@ -196,10 +192,7 @@ export function renderSettingsPage(ctx) {
 
   const appVer = system?.appVersion || "1.0.0";
   const updAvailable = Boolean(updateInfo?.updateAvailable);
-  const ghRepoClean = String(draft.githubRepo || "").trim();
-  const ghBaseUrl = /^[\w.-]+\/[\w.-]+$/.test(ghRepoClean)
-    ? `https://github.com/${ghRepoClean}`
-    : "https://github.com/GaraKrrall/boggedlauncher";
+  const ghBaseUrl = "https://github.com/s3mswastaken/boggedlauncher";
 
   return `
     <div class="settings-shell">
@@ -623,19 +616,14 @@ export function renderSettingsPage(ctx) {
                 </div>
               </div>
 
-              <div class="set-row set-row-stack" data-search="github repo repository release patch log">
+              <div class="set-row" data-search="github repo repository release patch log">
                 <div class="set-row-info">
                   <div class="set-row-label">${esc(t("setGhRepoLabel"))}</div>
-                  <div class="set-row-desc">${esc(t("setGhRepoDesc"))}</div>
+                  <div class="set-row-desc">s3mswastaken/boggedlauncher</div>
                 </div>
-                <div class="set-input-group">
-                  <input id="set-gh-repo" class="input set-mono" value="${esc(draft.githubRepo)}" placeholder="GaraKrrall/boggedlauncher" spellcheck="false">
+                <div class="set-row-ctrl toolbar">
                   <button type="button" id="btn-set-open-gh" class="btn" data-ext-url="${esc(ghBaseUrl)}">${ICONS.github}<span>${esc(t("setOpenGithub"))}</span></button>
                   <button type="button" id="btn-set-open-rel" class="btn" data-ext-url="${esc(ghBaseUrl + "/releases")}">${ICONS.externalLink}<span>${esc(t("setOpenReleases"))}</span></button>
-                </div>
-                <div id="set-repo-error" class="set-callout err ${validation.repo ? "" : "hidden"}">
-                  ${ICONS.alertTriangle}
-                  <span>${esc(validation.repo || "")}</span>
                 </div>
               </div>
 
@@ -1147,19 +1135,6 @@ export function bindSettingsEvents(ctx) {
     refreshDirtyAndValidation();
   });
 
-  document.getElementById("set-gh-repo")?.addEventListener("input", (e) => {
-    draft.githubRepo = e.target.value;
-    const clean = draft.githubRepo.trim();
-    const url = /^[\w.-]+\/[\w.-]+$/.test(clean)
-      ? `https://github.com/${clean}`
-      : "https://github.com/GaraKrrall/boggedlauncher";
-    const ghBtn = document.getElementById("btn-set-open-gh");
-    const relBtn = document.getElementById("btn-set-open-rel");
-    if (ghBtn) ghBtn.dataset.extUrl = url;
-    if (relBtn) relBtn.dataset.extUrl = `${url}/releases`;
-    refreshDirtyAndValidation();
-  });
-
   document.getElementById("btn-set-check-upd")?.addEventListener("click", () => onRunUpdateCheck(true));
   document.getElementById("btn-set-install-upd")?.addEventListener("click", async () => {
     if (ctx.updateInfo?.release) {
@@ -1181,7 +1156,7 @@ export function bindSettingsEvents(ctx) {
       `Language: ${draft.language}`,
       `Theme: ${draft.accentTheme}`,
       `Instances: ${store?.instances?.length ?? 0}`,
-      `Repo: ${draft.githubRepo}`
+      `Repo: s3mswastaken/boggedlauncher`
     ].join("\n");
     try {
       await navigator.clipboard.writeText(diag);

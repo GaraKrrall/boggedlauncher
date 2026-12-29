@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 use tokio::sync::broadcast;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const DEFAULT_GITHUB_REPO: &str = "GaraKrrall/boggedlauncher";
+pub const DEFAULT_GITHUB_REPO: &str = "s3mswastaken/boggedlauncher";
 pub const USER_AGENT: &str = "BoggedStudios/BoggedLauncher/26.1.3";
 
 static FILE_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -129,26 +129,6 @@ pub fn validate_version_id(id: &str) -> LResult<&str> {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | ' '))
     {
         return Err(LauncherError::Message("Invalid version identifier.".to_string()));
-    }
-    Ok(trimmed)
-}
-
-pub fn validate_github_repo(repo: &str) -> LResult<&str> {
-    let trimmed = repo.trim();
-    let Some((owner, name)) = trimmed.split_once('/') else {
-        return Err(LauncherError::Message("Invalid GitHub repository format.".to_string()));
-    };
-    if owner.is_empty()
-        || name.is_empty()
-        || name.contains('/')
-        || owner == "."
-        || owner == ".."
-        || name == "."
-        || name == ".."
-        || !owner.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    {
-        return Err(LauncherError::Message("Invalid GitHub repository format.".to_string()));
     }
     Ok(trimmed)
 }
@@ -380,7 +360,11 @@ fn load_or_create_settings() -> LResult<AppSettings> {
     let path = settings_path();
     if path.exists() {
         let raw = fs::read_to_string(&path)?;
-        if let Ok(parsed) = serde_json::from_str::<AppSettings>(&raw) {
+        if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
+            if parsed.github_repo != DEFAULT_GITHUB_REPO {
+                parsed.github_repo = DEFAULT_GITHUB_REPO.to_string();
+                let _ = save_settings_file(&parsed);
+            }
             return Ok(parsed);
         }
     }

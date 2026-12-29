@@ -15,7 +15,7 @@ Starting with version **26.1.1**, Bogged Launcher sends a minimal, anonymous hea
 - **Retention:** Session entries automatically expire after 90 seconds of inactivity.
 - **Sharing:** This data is never sold or shared with any third parties.
 
-The complete source code for the active-player counter endpoint is open source and available in [`telemetry-worker/pingpong.js`](https://github.com/GaraKrrall/boggedlauncher/blob/main/telemetry-worker/pingpong.js).
+The complete source code for the active-player counter endpoint is open source and available in [`telemetry-worker/pingpong.js`](https://github.com/s3mswastaken/boggedlauncher/blob/main/telemetry-worker/pingpong.js).
 
 ## 2. Microsoft Accounts
 
@@ -38,4 +38,4 @@ Bogged Launcher is open-source software licensed under the GNU GPL v3. You can i
 
 ## 5. Contact
 
-If you have questions about this Privacy Policy, please open an issue on the [GitHub Issues](https://github.com/GaraKrrall/boggedlauncher/issues) page or contact the maintainer at **me@garakrral.com**.
+If you have questions about this Privacy Policy, please open an issue on the [GitHub Issues](https://github.com/s3mswastaken/boggedlauncher/issues) page or contact the maintainer at **me@garakrral.com**.

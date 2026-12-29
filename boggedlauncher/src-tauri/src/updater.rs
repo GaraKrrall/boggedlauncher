@@ -1,6 +1,6 @@
 use crate::config::{
-    validate_github_repo, validate_https_host, validate_single_segment, write_json_atomic,
-    AppState, APP_VERSION,
+    validate_https_host, validate_single_segment, write_json_atomic, AppState, APP_VERSION,
+    DEFAULT_GITHUB_REPO,
 };
 use crate::error::{LResult, LauncherError};
 use crate::models::{ProgressEvent, ReleaseInfo, UpdateCheckResult};
@@ -187,8 +187,7 @@ async fn resolve_verified_release_asset(
     state: &AppState,
     requested_tag: &str,
 ) -> LResult<(String, reqwest::Url, u64, String)> {
-    let repo_raw = state.settings.lock().github_repo.clone();
-    let repo = validate_github_repo(&repo_raw)?.to_string();
+    let repo = DEFAULT_GITHUB_REPO;
     let tag_clean = validate_single_segment(requested_tag)?.to_string();
 
     let api_url = format!(
@@ -275,8 +274,7 @@ async fn resolve_verified_release_asset(
 }
 
 pub async fn check_for_updates(state: &AppState) -> LResult<UpdateCheckResult> {
-    let repo_raw = state.settings.lock().github_repo.clone();
-    let repo = validate_github_repo(&repo_raw)?.to_string();
+    let repo = DEFAULT_GITHUB_REPO;
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
 
     let res = state
@@ -330,28 +328,104 @@ pub async fn check_for_updates(state: &AppState) -> LResult<UpdateCheckResult> {
     }
 }
 
+const BUNDLED_UPDATES_MD: &str = include_str!("../../../updates.md");
+
+fn parse_updates_markdown(md: &str, limit: usize) -> Vec<ReleaseInfo> {
+    let mut entries: Vec<ReleaseInfo> = Vec::new();
+    let mut cur_title: Option<String> = None;
+    let mut cur_lines: Vec<&str> = Vec::new();
+
+    let flush = |title_opt: Option<String>, lines: &mut Vec<&str>, out: &mut Vec<ReleaseInfo>| {
+        if let Some(title) = title_opt {
+            let tag = title
+                .split_whitespace()
+                .last()
+                .unwrap_or(&title)
+                .trim()
+                .to_string();
+            let body = lines.join("\n").trim().to_string();
+            let html_url = format!("https://github.com/{DEFAULT_GITHUB_REPO}/releases");
+            out.push(ReleaseInfo {
+                tag_name: if tag.starts_with('v') { tag } else { format!("v{tag}") },
+                name: title,
+                body,
+                published_at: String::new(),
+                html_url,
+                prerelease: false,
+                asset_name: None,
+                asset_url: None,
+                asset_size: None,
+                asset_sha256: None,
+            });
+        }
+        lines.clear();
+    };
+
+    for line in md.lines() {
+        if let Some(heading) = line.strip_prefix("# ") {
+            flush(cur_title.take(), &mut cur_lines, &mut entries);
+            cur_title = Some(heading.trim().to_string());
+        } else if cur_title.is_some() {
+            cur_lines.push(line);
+        }
+    }
+    flush(cur_title.take(), &mut cur_lines, &mut entries);
+    entries.truncate(limit);
+    entries
+}
+
 pub async fn fetch_release_list(
     state: &AppState,
     limit: usize,
 ) -> LResult<Vec<ReleaseInfo>> {
-    let repo_raw = state.settings.lock().github_repo.clone();
-    let repo = validate_github_repo(&repo_raw)?.to_string();
+    let repo = DEFAULT_GITHUB_REPO;
     let safe_limit = limit.clamp(1, 50);
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page={safe_limit}");
+    let cache_path = state.data_dir().join("cache").join("releases.json");
 
-    let res = state
+    if let Ok(res) = state
         .http
         .get(&url)
         .header("Accept", "application/vnd.github+json")
         .send()
-        .await?;
-
-    if !res.status().is_success() {
-        return Ok(Vec::new());
+        .await
+    {
+        if res.status().is_success() {
+            if let Ok(items) = res.json::<Vec<serde_json::Value>>().await {
+                let parsed: Vec<ReleaseInfo> = items
+                    .iter()
+                    .filter(|v| !v.get("draft").and_then(|d| d.as_bool()).unwrap_or(false))
+                    .map(parse_release)
+                    .collect();
+                if !parsed.is_empty() {
+                    let _ = write_json_atomic(&cache_path, &parsed);
+                    return Ok(parsed);
+                }
+            }
+        }
     }
 
-    let items: Vec<serde_json::Value> = res.json().await?;
-    Ok(items.iter().map(parse_release).collect())
+    let raw_md_url = format!("https://raw.githubusercontent.com/{repo}/main/updates.md");
+    if let Ok(res) = state.http.get(&raw_md_url).send().await {
+        if res.status().is_success() {
+            if let Ok(md_text) = res.text().await {
+                let parsed = parse_updates_markdown(&md_text, safe_limit);
+                if !parsed.is_empty() {
+                    return Ok(parsed);
+                }
+            }
+        }
+    }
+
+    if let Ok(raw) = fs::read_to_string(&cache_path) {
+        if let Ok(cached) = serde_json::from_str::<Vec<ReleaseInfo>>(&raw) {
+            if !cached.is_empty() {
+                return Ok(cached.into_iter().take(safe_limit).collect());
+            }
+        }
+    }
+
+    Ok(parse_updates_markdown(BUNDLED_UPDATES_MD, safe_limit))
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]

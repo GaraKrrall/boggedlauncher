@@ -72,7 +72,7 @@ pub fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
 
 #[tauri::command]
 pub fn save_settings(state: State<'_, AppState>, mut settings: AppSettings) -> LResult<AppSettings> {
-    crate::config::validate_github_repo(&settings.github_repo)?;
+    settings.github_repo = crate::config::DEFAULT_GITHUB_REPO.to_string();
     if !settings.java_path.trim().is_empty() {
         crate::config::validate_java_executable(&settings.java_path)?;
     }

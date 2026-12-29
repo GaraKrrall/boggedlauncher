@@ -7,16 +7,16 @@
 :root {
   color-scheme: dark;
 
-  --bg-chrome: #0f1115;
-  --bg-base: #1e2128;
-  --bg-elevated: #252932;
-  --bg-sidebar: #0f1115;
-  --bg-panel: #252932;
-  --bg-card: #272b34;
-  --bg-card-hover: #2f3440;
-  --bg-input: #171a20;
-  --border: rgba(255, 255, 255, 0.085);
-  --border-strong: rgba(255, 255, 255, 0.145);
+  --bg-chrome: #0d0f13;
+  --bg-base: #16181e;
+  --bg-elevated: #1c1f27;
+  --bg-sidebar: #0d0f13;
+  --bg-panel: #1c1f27;
+  --bg-card: #1f222b;
+  --bg-card-hover: #262a35;
+  --bg-input: #12141a;
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.135);
   --text: #f0f2f5;
   --text-soft: #9aa2b1;
   --text-muted: #6f7785;
@@ -260,7 +260,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-soft);
+  color: #b4bcc9;
   transition: background 0.14s ease, color 0.14s ease;
 }
 

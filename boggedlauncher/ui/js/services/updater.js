@@ -22,10 +22,7 @@ export async function loadReleases(limit = 10) {
 }
 
 export async function openChangelogModal() {
-  const repoClean = String(appState.settings?.githubRepo || "GaraKrrall/boggedlauncher").trim();
-  const releasesUrl = /^[\w.-]+\/[\w.-]+$/.test(repoClean)
-    ? `https://github.com/${repoClean}/releases`
-    : "https://github.com/GaraKrrall/boggedlauncher/releases";
+  const releasesUrl = "https://github.com/s3mswastaken/boggedlauncher/releases";
 
   const renderBody = (loading) => {
     if (loading) {
