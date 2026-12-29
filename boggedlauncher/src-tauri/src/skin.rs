@@ -1,14 +1,18 @@
-use crate::config::AppState;
+use crate::config::{is_safe_image_data_url, validate_url_with_hosts, AppState};
 use crate::error::{LResult, LauncherError};
 use crate::models::{AccountKind, CapeEntry, CapeInfo, SkinEntry};
 use base64::Engine;
 use chrono::Utc;
+use futures_util::StreamExt;
 use image::{imageops, DynamicImage, GenericImageView, ImageFormat, RgbaImage};
 use reqwest::multipart::{Form, Part};
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 use uuid::Uuid;
+
+const MAX_TEXTURE_BYTES: usize = 5 * 1024 * 1024;
+const ALLOWED_TEXTURE_HOSTS: &[&str] = &["textures.minecraft.net"];
 
 fn png_bytes_to_data_url(bytes: &[u8]) -> String {
     format!(
@@ -76,13 +80,19 @@ fn encode_png(img: &DynamicImage) -> LResult<Vec<u8>> {
 
 pub fn generate_avatar_data_url(skin_png: &[u8]) -> LResult<String> {
     let img = image::load_from_memory(skin_png)?.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w < 16 || h < 16 {
+        return Err(LauncherError::Message(
+            "Invalid skin image dimensions.".to_string(),
+        ));
+    }
     let mut head = RgbaImage::new(8, 8);
     for y in 0..8 {
         for x in 0..8 {
             head.put_pixel(x, y, *img.get_pixel(8 + x, 8 + y));
         }
     }
-    if img.dimensions().0 >= 64 && img.dimensions().1 >= 16 {
+    if w >= 64 && h >= 16 {
         for y in 0..8 {
             for x in 0..8 {
                 let top = *img.get_pixel(40 + x, 8 + y);
@@ -130,6 +140,10 @@ fn ensure_microsoft_signed_in(state: &AppState) -> LResult<()> {
 
 pub fn add_skin_to_library(state: &AppState, name: String, variant: String, file_path: &Path) -> LResult<SkinEntry> {
     ensure_microsoft_signed_in(state)?;
+    let meta = fs::metadata(file_path)?;
+    if meta.len() as usize > MAX_TEXTURE_BYTES {
+        return Err(LauncherError::Message("Skin file is too large (max 5 MB).".to_string()));
+    }
     let raw = fs::read(file_path)?;
     let normalized = normalize_skin_bytes(&raw)?;
     let id = Uuid::new_v4().to_string();
@@ -175,10 +189,14 @@ pub fn delete_skin_from_library(state: &AppState, skin_id: &str) -> LResult<()> 
 
 pub fn add_cape_to_library(state: &AppState, name: String, file_path: &Path) -> LResult<CapeEntry> {
     ensure_microsoft_signed_in(state)?;
+    let meta = fs::metadata(file_path)?;
+    if meta.len() as usize > MAX_TEXTURE_BYTES {
+        return Err(LauncherError::Message("Cape file is too large (max 5 MB).".to_string()));
+    }
     let raw = fs::read(file_path)?;
     let img = image::load_from_memory(&raw)?;
     let (w, h) = img.dimensions();
-    if w < 16 || h < 16 {
+    if w < 16 || h < 16 || w > 2048 || h > 2048 {
         return Err(LauncherError::Message(
             "Invalid cape dimensions. A 64x32 PNG is recommended.".to_string(),
         ));
@@ -432,23 +450,74 @@ pub fn update_account_from_profile(
     Ok(out)
 }
 
+async fn fetch_remote_texture_bytes(state: &AppState, raw_url: &str) -> LResult<Vec<u8>> {
+    // Mojang profile APIs occasionally return http://textures.minecraft.net/...; upgrade to HTTPS.
+    let normalized = if let Some(rest) = raw_url.trim().strip_prefix("http://") {
+        format!("https://{rest}")
+    } else {
+        raw_url.trim().to_string()
+    };
+    let parsed = validate_url_with_hosts(&normalized, ALLOWED_TEXTURE_HOSTS)?;
+    let res = state.http.get(parsed).send().await?;
+    if !res.status().is_success() {
+        return Err(LauncherError::Message(format!(
+            "Failed to fetch texture: HTTP {}",
+            res.status()
+        )));
+    }
+    if let Some(len) = res.content_length() {
+        if len as usize > MAX_TEXTURE_BYTES {
+            return Err(LauncherError::Message("Texture image exceeds size limit.".to_string()));
+        }
+    }
+    let mut out = Vec::new();
+    let mut stream = res.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        if out.len().saturating_add(bytes.len()) > MAX_TEXTURE_BYTES {
+            return Err(LauncherError::Message("Texture image exceeds size limit.".to_string()));
+        }
+        out.extend_from_slice(&bytes);
+    }
+    if image::guess_format(&out).ok() != Some(ImageFormat::Png) {
+        return Err(LauncherError::Message("Remote texture is not a valid PNG.".to_string()));
+    }
+    Ok(out)
+}
+
 pub async fn fetch_texture_data_url(state: &AppState, target: &str) -> LResult<String> {
-    if target.starts_with("data:") {
-        return Ok(target.to_string());
+    let trimmed = target.trim();
+    if trimmed.starts_with("data:") {
+        if !is_safe_image_data_url(trimmed) {
+            return Err(LauncherError::Message("Unsupported texture data URL.".to_string()));
+        }
+        return Ok(trimmed.to_string());
     }
-    if target.starts_with("http://") || target.starts_with("https://") {
-        let bytes = state.http.get(target).send().await?.bytes().await?;
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let bytes = fetch_remote_texture_bytes(state, trimmed).await?;
         return Ok(png_bytes_to_data_url(&bytes));
     }
-    let path = Path::new(target);
-    if path.exists() {
-        let bytes = fs::read(path)?;
-        return Ok(png_bytes_to_data_url(&bytes));
+    // Restrict local texture reads strictly to canonicalized PNG files inside wardrobe_dir.
+    let wardrobe_root = fs::canonicalize(state.wardrobe_dir())
+        .map_err(|_| LauncherError::Message("Wardrobe directory not found.".to_string()))?;
+    let path = Path::new(trimmed);
+    let canon = fs::canonicalize(path)
+        .map_err(|_| LauncherError::Message("Texture file not found.".to_string()))?;
+    if !canon.starts_with(&wardrobe_root) || !canon.is_file() {
+        return Err(LauncherError::Message("Access denied for texture path.".to_string()));
     }
-    Err(LauncherError::Message("Texture file not found.".to_string()))
+    let meta = fs::metadata(&canon)?;
+    if meta.len() as usize > MAX_TEXTURE_BYTES {
+        return Err(LauncherError::Message("Texture file exceeds size limit.".to_string()));
+    }
+    let bytes = fs::read(&canon)?;
+    if image::guess_format(&bytes).ok() != Some(ImageFormat::Png) {
+        return Err(LauncherError::Message("Texture file is not a valid PNG.".to_string()));
+    }
+    Ok(png_bytes_to_data_url(&bytes))
 }
 
 pub async fn refresh_remote_avatar(state: &AppState, url: &str) -> LResult<String> {
-    let bytes = state.http.get(url).send().await?.bytes().await?;
+    let bytes = fetch_remote_texture_bytes(state, url).await?;
     generate_avatar_data_url(&bytes)
 }

@@ -1,4 +1,7 @@
-use crate::config::{apply_no_window_tokio, AppState, APP_VERSION};
+use crate::config::{
+    apply_no_window_tokio, safe_rel_join, validate_https_url,
+    validate_java_executable, validate_single_segment, validate_version_id, AppState, APP_VERSION,
+};
 use crate::error::{LResult, LauncherError};
 use crate::java::{component_for_major, detect_system_java, ensure_java_runtime};
 use crate::loaders::resolve_and_install_loader;
@@ -9,11 +12,12 @@ use crate::mojang::{
 };
 use crate::sync;
 use chrono::{Local, Utc};
+use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::Notify;
@@ -136,13 +140,14 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
         #[cfg(windows)]
         {
             emit_stage(app, instance_id, "prepare", "Checking Minecraft Bedrock...", 30.0);
-            let check = std::process::Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    "(Get-AppxPackage -Name 'Microsoft.MinecraftUWP' -ErrorAction SilentlyContinue).PackageFamilyName",
-                ])
-                .output();
+            let mut ps_cmd = std::process::Command::new("powershell");
+            ps_cmd.args([
+                "-NoProfile",
+                "-Command",
+                "(Get-AppxPackage -Name 'Microsoft.MinecraftUWP' -ErrorAction SilentlyContinue).PackageFamilyName",
+            ]);
+            crate::config::apply_no_window(&mut ps_cmd);
+            let check = ps_cmd.output();
             let installed = check
                 .ok()
                 .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
@@ -199,6 +204,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
     emit_stage(app, instance_id, "files", "Preparing game version...", 5.0);
     emit_log(app, state, instance_id, "INFO", format!("Minecraft {} ({}) hazirlaniyor...", inst.minecraft_version, inst.loader.display_name()));
 
+    validate_version_id(&inst.minecraft_version)?;
     let vanilla_json = fetch_version_json(state, &inst.minecraft_version).await?;
     let required_java_major = vanilla_json
         .pointer("/javaVersion/majorVersion")
@@ -210,15 +216,18 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
         .unwrap_or_else(|| component_for_major(required_java_major));
 
     let java_exe: PathBuf = if let Some(custom) = inst.java_path.as_deref().filter(|s| !s.trim().is_empty()) {
-        PathBuf::from(custom)
+        validate_java_executable(custom)?
     } else if !settings.java_path.trim().is_empty() && !settings.auto_java {
-        PathBuf::from(settings.java_path.trim())
+        validate_java_executable(&settings.java_path)?
     } else if settings.auto_java {
         emit_stage(app, instance_id, "java", &format!("Checking Java {required_java_major}..."), 18.0);
         emit_log(app, state, instance_id, "INFO", format!("Checking Java {required_java_major} ({required_java_comp})..."));
         ensure_java_runtime(app, state, required_java_comp, required_java_major, Some(instance_id.to_string())).await?
     } else {
-        PathBuf::from(detect_system_java().ok_or_else(|| LauncherError::Message("Java not found. Enable automatic Java management in Settings.".to_string()))?)
+        let sys_java = detect_system_java().ok_or_else(|| {
+            LauncherError::Message("Java not found. Enable automatic Java management in Settings.".to_string())
+        })?;
+        validate_java_executable(&sys_java)?
     };
 
     let loader_json = resolve_and_install_loader(
@@ -244,9 +253,17 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
     }
 
     let libraries_dir = mc_root.join("libraries");
-    let natives_dir = mc_root.join("natives").join(&inst.id);
+    let natives_root = mc_root.join("natives");
+    fs::create_dir_all(&natives_root)?;
+    let safe_inst_id = validate_single_segment(&inst.id, "instance id")?;
+    let natives_dir = natives_root.join(safe_inst_id);
     if natives_dir.exists() {
-        let _ = fs::remove_dir_all(&natives_dir);
+        let canon_natives_root = fs::canonicalize(&natives_root)?;
+        let canon_natives_dir = fs::canonicalize(&natives_dir)?;
+        if !canon_natives_dir.starts_with(&canon_natives_root) || canon_natives_dir == canon_natives_root {
+            return Err(LauncherError::Message("Invalid natives directory path.".to_string()));
+        }
+        let _ = fs::remove_dir_all(&canon_natives_dir);
     }
     fs::create_dir_all(&natives_dir)?;
 
@@ -276,7 +293,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
             let sha1 = artifact.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string());
             let size = artifact.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
             if !rel_path.is_empty() && !url.is_empty() {
-                let full_path = libraries_dir.join(rel_path);
+                let full_path = safe_rel_join(&libraries_dir, rel_path)?;
                 download_tasks.push(DownloadTask {
                     url: url.to_string(),
                     path: full_path.clone(),
@@ -294,8 +311,9 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
                     .get("url")
                     .and_then(|v| v.as_str())
                     .unwrap_or("https://libraries.minecraft.net/");
-                let url = format!("{}{}", base_url.trim_end_matches('/'), format!("/{rel_path}"));
-                let full_path = libraries_dir.join(&rel_path);
+                let url = format!("{}/{}", base_url.trim_end_matches('/'), rel_path);
+                validate_https_url(&url)?;
+                let full_path = safe_rel_join(&libraries_dir, &rel_path)?;
                 let sha1 = lib.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string());
                 if !full_path.exists() {
                     download_tasks.push(DownloadTask {
@@ -320,7 +338,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
                 let sha1 = cls.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string());
                 let size = cls.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
                 if !rel_path.is_empty() && !url.is_empty() {
-                    let full_path = libraries_dir.join(rel_path);
+                    let full_path = safe_rel_join(&libraries_dir, rel_path)?;
                     download_tasks.push(DownloadTask {
                         url: url.to_string(),
                         path: full_path.clone(),
@@ -352,10 +370,13 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
     }
 
     let assets_root = mc_root.join("assets");
-    let asset_index_id = vanilla_json
-        .pointer("/assetIndex/id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("legacy");
+    let asset_index_id = validate_single_segment(
+        vanilla_json
+            .pointer("/assetIndex/id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("legacy"),
+        "asset index id",
+    )?;
     if let Some(asset_info) = vanilla_json.get("assetIndex") {
         let idx_url = asset_info.get("url").and_then(|v| v.as_str()).unwrap_or("");
         let idx_sha1 = asset_info.get("sha1").and_then(|v| v.as_str());
@@ -368,7 +389,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
         if let Some(objs) = idx_json.get("objects").and_then(|v| v.as_object()) {
             for (_name, obj) in objs {
                 let hash = obj.get("hash").and_then(|v| v.as_str()).unwrap_or("");
-                if hash.len() < 2 {
+                if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                     continue;
                 }
                 let size = obj.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -477,13 +498,16 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
     }
 
     if let Some(log_file) = vanilla_json.pointer("/logging/client/file") {
-        let id = log_file.get("id").and_then(|v| v.as_str()).unwrap_or("log4j2.xml");
+        let raw_id = log_file.get("id").and_then(|v| v.as_str()).unwrap_or("log4j2.xml");
+        let id = validate_single_segment(raw_id, "logging config id")?;
         let url = log_file.get("url").and_then(|v| v.as_str()).unwrap_or("");
         let sha1 = log_file.get("sha1").and_then(|v| v.as_str());
         let dest = mc_root.join("logging").join(id);
         if !url.is_empty() && download_file_verified(&state.http, url, &dest, sha1).await.is_ok() {
             if let Some(arg) = vanilla_json.pointer("/logging/client/argument").and_then(|v| v.as_str()) {
-                jvm_args.push(arg.replace("${path}", &dest.to_string_lossy()));
+                if arg.starts_with("-Dlog4j.configurationFile=") && !arg.contains('\0') {
+                    jvm_args.push(arg.replace("${path}", &dest.to_string_lossy()));
+                }
             }
         }
     }
@@ -655,12 +679,15 @@ fn append_modern_args(out: &mut Vec<String>, arr: &[serde_json::Value], vars: &H
 }
 
 fn substitute_vars(input: &str, vars: &HashMap<&str, String>) -> String {
-    let mut out = input.to_string();
-    for (k, v) in vars {
-        let token = format!("${{{k}}}");
-        if out.contains(&token) {
-            out = out.replace(&token, v);
-        }
-    }
-    out
+    // Single-pass regex substitution prevents double-interpolation (e.g. an instance
+    // path or version name containing "${auth_access_token}" leaking the bearer token).
+    static VAR_RE: OnceLock<Regex> = OnceLock::new();
+    let re = VAR_RE.get_or_init(|| Regex::new(r"\$\{([a-z_]+)\}").expect("valid regex"));
+    re.replace_all(input, |caps: &regex::Captures<'_>| {
+        let key = &caps[1];
+        vars.get(key)
+            .cloned()
+            .unwrap_or_else(|| caps[0].to_string())
+    })
+    .into_owned()
 }

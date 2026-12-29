@@ -123,17 +123,48 @@ export function applyAccent() {
   document.body.setAttribute("data-accent", theme);
 }
 
+export function isSafeExternalUrl(url) {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  if (/[\x00-\x1f\x7f\s"'<>`]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function safeImgUrl(url, allowDataImage = false) {
+  if (typeof url !== "string") return "";
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  if (allowDataImage && /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/[\x00-\x1f\x7f\s"'<>\\]/.test(trimmed)) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:") return parsed.href;
+  } catch {
+    return "";
+  }
+  return "";
+}
+
 export function instanceIconHtml(inst) {
-  if (inst?.customIconPath) {
-    return `<img class="inst-custom-img" src="${esc(inst.customIconPath)}" alt="${esc(inst.name)}">`;
+  const safeIcon = safeImgUrl(inst?.customIconPath, true);
+  if (safeIcon) {
+    return `<img class="inst-custom-img" src="${esc(safeIcon)}" alt="${esc(inst.name)}">`;
   }
   return loaderIcon(inst?.loader);
 }
 
 export async function openExternalUrl(url) {
-  if (!url) return;
+  if (!isSafeExternalUrl(url)) return;
   try {
-    await invoke("open_external_url", { url });
+    await invoke("open_external_url", { url: url.trim() });
   } catch (err) {
     console.error("[openExternalUrl]", err);
     toast(String(err), "error");

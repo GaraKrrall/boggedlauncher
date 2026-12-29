@@ -128,7 +128,44 @@ fn category_enabled(cat: &str, cfg: &SyncCategories) -> bool {
     }
 }
 
+fn reject_symlink(path: &Path) -> LResult<()> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(LauncherError::Message(
+                "Refusing to operate on symbolic link in synced profile files.".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn write_bytes_atomic_safe(path: &Path, bytes: &[u8]) -> LResult<()> {
+    reject_symlink(path)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("sync.dat");
+    let tmp = path.with_file_name(format!("{fname}.{}.tmp", uuid::Uuid::new_v4()));
+    fs::write(&tmp, bytes)?;
+    if let Err(err) = fs::rename(&tmp, path).or_else(|_| {
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+        fs::rename(&tmp, path)
+    }) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
 fn read_options_file(path: &Path) -> BTreeMap<String, String> {
+    if reject_symlink(path).is_err() {
+        return BTreeMap::new();
+    }
     fs::read_to_string(path)
         .map(|s| parse_options(&s))
         .unwrap_or_default()
@@ -169,13 +206,16 @@ pub fn pull_shared_into_instance(state: &AppState, instance_slug: &str, sync_ser
             }
         }
         if updated > 0 || !inst_path.exists() {
-            fs::write(&inst_path, serialize_options(&target))?;
+            write_bytes_atomic_safe(&inst_path, serialize_options(&target).as_bytes())?;
         }
     }
 
     if (settings.sync_servers_global || sync_servers) && shared_servers_path(state).exists() {
+        let src = shared_servers_path(state);
+        reject_symlink(&src)?;
         let dest = inst_dir.join("servers.dat");
-        fs::copy(shared_servers_path(state), dest)?;
+        let bytes = fs::read(&src)?;
+        write_bytes_atomic_safe(&dest, &bytes)?;
     }
 
     if updated > 0 {
@@ -205,12 +245,15 @@ pub fn push_instance_to_shared(state: &AppState, instance_slug: &str, sync_serve
         }
     }
     if updated > 0 || !shared_path.exists() {
-        fs::write(&shared_path, serialize_options(&shared))?;
+        write_bytes_atomic_safe(&shared_path, serialize_options(&shared).as_bytes())?;
         record_sync_timestamp(state);
     }
 
     if (settings.sync_servers_global || sync_servers) && inst_dir.join("servers.dat").exists() {
-        fs::copy(inst_dir.join("servers.dat"), shared_servers_path(state))?;
+        let src = inst_dir.join("servers.dat");
+        reject_symlink(&src)?;
+        let bytes = fs::read(&src)?;
+        write_bytes_atomic_safe(&shared_servers_path(state), &bytes)?;
     }
     Ok(updated)
 }
@@ -263,6 +306,7 @@ pub fn get_sync_status(state: &AppState, instance_id: &str) -> LResult<SyncStatu
 pub fn read_shared_options_text(state: &AppState) -> LResult<String> {
     let path = shared_options_path(state);
     if path.exists() {
+        reject_symlink(&path)?;
         Ok(fs::read_to_string(path)?)
     } else {
         Ok(String::new())
@@ -271,7 +315,7 @@ pub fn read_shared_options_text(state: &AppState) -> LResult<String> {
 
 pub fn write_shared_options_text(state: &AppState, content: &str) -> LResult<()> {
     fs::create_dir_all(state.shared_dir())?;
-    fs::write(shared_options_path(state), content)?;
+    write_bytes_atomic_safe(&shared_options_path(state), content.as_bytes())?;
     record_sync_timestamp(state);
     Ok(())
 }
@@ -279,6 +323,7 @@ pub fn write_shared_options_text(state: &AppState, content: &str) -> LResult<()>
 pub fn read_instance_options_text(state: &AppState, instance_slug: &str) -> LResult<String> {
     let path = state.instance_dir(instance_slug).join("options.txt");
     if path.exists() {
+        reject_symlink(&path)?;
         Ok(fs::read_to_string(path)?)
     } else {
         Ok(String::new())

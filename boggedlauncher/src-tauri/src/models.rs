@@ -49,6 +49,17 @@ pub struct Account {
     pub avatar_data_url: Option<String>,
 }
 
+impl Account {
+    /// Returns a copy safe to send over IPC to the WebView without exposing
+    /// bearer access tokens or OAuth refresh tokens to frontend JS memory.
+    pub fn redacted(&self) -> Self {
+        let mut copy = self.clone();
+        copy.access_token.clear();
+        copy.refresh_token = None;
+        copy
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum LoaderType {
@@ -226,6 +237,15 @@ pub struct LauncherStore {
     pub active_instance_id: Option<String>,
     pub skins: Vec<SkinEntry>,
     pub custom_capes: Vec<CapeEntry>,
+}
+
+impl LauncherStore {
+    /// Returns a copy with all account tokens stripped for WebView IPC.
+    pub fn redacted_for_ipc(&self) -> Self {
+        let mut copy = self.clone();
+        copy.accounts = copy.accounts.iter().map(Account::redacted).collect();
+        copy
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

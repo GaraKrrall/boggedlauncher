@@ -1,8 +1,12 @@
-use crate::config::{sha1_hex, AppState};
+use crate::config::{
+    sha1_hex, validate_https_url, validate_url_with_hosts, validate_version_id, AppState,
+};
 use crate::error::{LResult, LauncherError};
 use crate::models::{ProgressEvent, VersionSummary};
 use futures_util::StreamExt;
+use sha1::Digest;
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -10,6 +14,25 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::Semaphore;
 
 pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+const ALLOWED_MOJANG_META_HOSTS: &[&str] = &["piston-meta.mojang.com", "launchermeta.mojang.com"];
+const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_NATIVE_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_NATIVE_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_NATIVE_ENTRIES: usize = 2000;
+
+fn sha1_file_hex(path: &Path) -> LResult<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = sha1::Sha1::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
 
 pub async fn fetch_version_manifest(state: &AppState) -> LResult<Vec<VersionSummary>> {
     let cache_path = state.data_dir().join("cache").join("version_manifest_v2.json");
@@ -54,21 +77,46 @@ pub async fn fetch_version_manifest(state: &AppState) -> LResult<Vec<VersionSumm
 }
 
 pub async fn fetch_version_json(state: &AppState, version_id: &str) -> LResult<serde_json::Value> {
-    let local = state
-        .mc_root()
-        .join("versions")
-        .join(version_id)
-        .join(format!("{version_id}.json"));
+    let safe_ver = validate_version_id(version_id)?;
+    let versions_root = state.mc_root().join("versions");
+    let local = versions_root
+        .join(safe_ver)
+        .join(format!("{safe_ver}.json"));
     if local.exists() {
         let raw = fs::read_to_string(&local)?;
         return Ok(serde_json::from_str(&raw)?);
     }
-    let manifest = fetch_version_manifest(state).await?;
-    let entry = manifest
-        .into_iter()
-        .find(|v| v.id == version_id)
-        .ok_or_else(|| LauncherError::Message(format!("Minecraft version not found: {version_id}")))?;
-    let raw = state.http.get(&entry.url).send().await?.text().await?;
+
+    // Fetch raw manifest so we can verify both the Mojang URL host and the version JSON SHA-1.
+    let _ = fetch_version_manifest(state).await?;
+    let cache_path = state.data_dir().join("cache").join("version_manifest_v2.json");
+    let manifest_raw = fs::read_to_string(&cache_path)?;
+    let manifest_json: serde_json::Value = serde_json::from_str(&manifest_raw)?;
+    let entry = manifest_json
+        .get("versions")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .find(|v| v.get("id").and_then(|x| x.as_str()) == Some(safe_ver))
+        })
+        .ok_or_else(|| LauncherError::Message(format!("Minecraft version not found: {safe_ver}")))?;
+    let entry_url = entry
+        .get("url")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| LauncherError::Message("Version manifest entry missing URL.".to_string()))?;
+    let parsed_url = validate_url_with_hosts(entry_url, ALLOWED_MOJANG_META_HOSTS)?;
+    let expected_sha1 = entry.get("sha1").and_then(|v| v.as_str());
+
+    let raw_bytes = state.http.get(parsed_url).send().await?.bytes().await?;
+    if let Some(expected) = expected_sha1 {
+        if !expected.is_empty() && !sha1_hex(&raw_bytes).eq_ignore_ascii_case(expected) {
+            return Err(LauncherError::Message(format!(
+                "SHA-1 verification failed for version manifest {safe_ver}."
+            )));
+        }
+    }
+    let raw = String::from_utf8(raw_bytes.to_vec())
+        .map_err(|_| LauncherError::Message("Version JSON is not valid UTF-8.".to_string()))?;
     let parsed: serde_json::Value = serde_json::from_str(&raw)?;
     if let Some(parent) = local.parent() {
         fs::create_dir_all(parent)?;
@@ -78,9 +126,16 @@ pub async fn fetch_version_json(state: &AppState, version_id: &str) -> LResult<s
 }
 
 pub fn remove_cached_version(state: &AppState, version_id: &str) -> LResult<()> {
-    let dir = state.mc_root().join("versions").join(version_id);
+    let safe_ver = validate_version_id(version_id)?;
+    let versions_root = state.mc_root().join("versions");
+    let dir = versions_root.join(safe_ver);
     if dir.exists() {
-        fs::remove_dir_all(dir)?;
+        let canon_root = fs::canonicalize(&versions_root)?;
+        let canon_dir = fs::canonicalize(&dir)?;
+        if !canon_dir.starts_with(&canon_root) || canon_dir == canon_root {
+            return Err(LauncherError::Message("Invalid cached version path.".to_string()));
+        }
+        fs::remove_dir_all(canon_dir)?;
     }
     Ok(())
 }
@@ -150,15 +205,36 @@ pub fn maven_coord_to_path(coord: &str) -> Option<String> {
         Some((m, e)) => (m, e),
         None => (coord, "jar"),
     };
+    let valid_part = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && !s.contains("..")
+            && !s.contains(['/', '\\', ':', '\0'])
+            && !s.chars().any(|c| c.is_control())
+    };
+    if !valid_part(ext) {
+        return None;
+    }
     let parts: Vec<&str> = main_part.split(':').collect();
-    if parts.len() < 3 {
+    if parts.len() < 3 || parts.len() > 4 {
+        return None;
+    }
+    if parts[0].is_empty() || parts[0].split('.').any(|seg| !valid_part(seg)) {
         return None;
     }
     let group_path = parts[0].replace('.', "/");
     let artifact = parts[1];
     let version = parts[2];
+    if !valid_part(artifact) || !valid_part(version) {
+        return None;
+    }
     let filename = if parts.len() >= 4 {
-        format!("{artifact}-{version}-{}.{ext}", parts[3])
+        let classifier = parts[3];
+        if !valid_part(classifier) {
+            return None;
+        }
+        format!("{artifact}-{version}-{classifier}.{ext}")
     } else {
         format!("{artifact}-{version}.{ext}")
     };
@@ -179,10 +255,13 @@ pub async fn download_file_verified(
     dest: &Path,
     expected_sha1: Option<&str>,
 ) -> LResult<()> {
+    let parsed_url = validate_https_url(url)?;
+    let expected_sha1 = expected_sha1.map(|s| s.trim()).filter(|s| !s.is_empty());
+
     if dest.exists() {
         if let Some(expected) = expected_sha1 {
-            if let Ok(existing) = fs::read(dest) {
-                if sha1_hex(&existing).eq_ignore_ascii_case(expected) {
+            if let Ok(actual) = sha1_file_hex(dest) {
+                if actual.eq_ignore_ascii_case(expected) {
                     return Ok(());
                 }
             }
@@ -195,16 +274,43 @@ pub async fn download_file_verified(
         fs::create_dir_all(parent)?;
     }
 
+    let fname = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("download");
     let mut last_err = String::new();
     for _ in 0..3 {
-        match client.get(url).send().await {
+        match client.get(parsed_url.clone()).send().await {
             Ok(res) if res.status().is_success() => {
-                let mut data = Vec::new();
+                if let Some(len) = res.content_length() {
+                    if len > MAX_DOWNLOAD_BYTES {
+                        return Err(LauncherError::Message(format!(
+                            "Remote file exceeds size limit: {url}"
+                        )));
+                    }
+                }
+                let tmp = dest.with_file_name(format!("{fname}.{}.part", uuid::Uuid::new_v4()));
+                let mut out = fs::File::create(&tmp)?;
+                let mut hasher = sha1::Sha1::new();
+                let mut written = 0u64;
                 let mut stream = res.bytes_stream();
                 let mut read_ok = true;
                 while let Some(chunk) = stream.next().await {
                     match chunk {
-                        Ok(b) => data.extend_from_slice(&b),
+                        Ok(b) => {
+                            written = written.saturating_add(b.len() as u64);
+                            if written > MAX_DOWNLOAD_BYTES {
+                                last_err = format!("Remote file exceeds size limit: {url}");
+                                read_ok = false;
+                                break;
+                            }
+                            hasher.update(&b);
+                            if let Err(e) = out.write_all(&b) {
+                                last_err = e.to_string();
+                                read_ok = false;
+                                break;
+                            }
+                        }
                         Err(e) => {
                             last_err = e.to_string();
                             read_ok = false;
@@ -212,24 +318,29 @@ pub async fn download_file_verified(
                         }
                     }
                 }
-                if !read_ok {
+                let flush_ok = read_ok && out.flush().is_ok();
+                drop(out);
+                if !flush_ok {
+                    let _ = fs::remove_file(&tmp);
                     continue;
                 }
                 if let Some(expected) = expected_sha1 {
-                    let actual = sha1_hex(&data);
+                    let actual = hex::encode(hasher.finalize());
                     if !actual.eq_ignore_ascii_case(expected) {
+                        let _ = fs::remove_file(&tmp);
                         last_err = format!("SHA-1 uyusmazligi: {url}");
                         continue;
                     }
                 }
-                let tmp = dest.with_extension("part");
-                fs::write(&tmp, &data)?;
-                let _ = fs::rename(&tmp, dest).or_else(|_| {
+                if let Err(e) = fs::rename(&tmp, dest).or_else(|_| {
                     if dest.exists() {
                         let _ = fs::remove_file(dest);
                     }
                     fs::rename(&tmp, dest)
-                });
+                }) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e.into());
+                }
                 return Ok(());
             }
             Ok(res) => last_err = format!("HTTP {} ({url})", res.status()),
@@ -299,22 +410,46 @@ pub async fn download_batch(
 pub fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> LResult<()> {
     let file = fs::File::open(jar_path)?;
     let mut archive = zip::ZipArchive::new(file)?;
+    if archive.len() > MAX_NATIVE_ENTRIES {
+        return Err(LauncherError::Message(
+            "Native archive contains too many entries.".to_string(),
+        ));
+    }
     fs::create_dir_all(natives_dir)?;
+    let mut total_written = 0u64;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
+        let entry = archive.by_index(i)?;
+        if entry.is_dir() || entry.is_symlink() {
+            continue;
+        }
         let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
             continue;
         };
         let rel_str = rel.to_string_lossy();
-        if rel_str.starts_with("META-INF") || entry.is_dir() {
+        if rel_str.starts_with("META-INF") {
             continue;
         }
         let target = natives_dir.join(rel);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut out = fs::File::create(target)?;
-        std::io::copy(&mut entry, &mut out)?;
+        let mut out = fs::File::create(&target)?;
+        let mut limited = entry.take(MAX_NATIVE_ENTRY_BYTES.saturating_add(1));
+        let written = std::io::copy(&mut limited, &mut out)?;
+        drop(out);
+        if written > MAX_NATIVE_ENTRY_BYTES {
+            let _ = fs::remove_file(&target);
+            return Err(LauncherError::Message(
+                "Native archive entry exceeds maximum size.".to_string(),
+            ));
+        }
+        total_written = total_written.saturating_add(written);
+        if total_written > MAX_NATIVE_TOTAL_BYTES {
+            let _ = fs::remove_file(&target);
+            return Err(LauncherError::Message(
+                "Native archive exceeds maximum extracted size.".to_string(),
+            ));
+        }
     }
     Ok(())
 }

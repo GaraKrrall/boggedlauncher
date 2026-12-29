@@ -1,6 +1,6 @@
 import { ICONS, loaderIcon } from "../icons.js";
 import { appState } from "../core/state.js";
-import { t, esc } from "../core/utils.js";
+import { t, esc, safeImgUrl } from "../core/utils.js";
 
 const STORAGE_KEY = "bogged.tasks.v1";
 const MAX_HISTORY = 60;
@@ -57,8 +57,9 @@ function fmtTaskAgo(ts) {
 }
 
 function taskIconHtml(task) {
-  if (task.iconUrl) {
-    return `<img src="${esc(task.iconUrl)}" alt="" loading="lazy">`;
+  const safeIcon = safeImgUrl(task.iconUrl, true);
+  if (safeIcon) {
+    return `<img src="${esc(safeIcon)}" alt="" loading="lazy">`;
   }
   if (task.loader) {
     return loaderIcon(task.loader);

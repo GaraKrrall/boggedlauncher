@@ -10,6 +10,14 @@ mod embedded_env {
 }
 
 fn read_dotenv_client_id() -> Option<String> {
+    // In release builds, prefer the compiled-in Client ID first so a `.env` planted in an
+    // untrusted working directory (e.g. Downloads/) cannot hijack OAuth sign-in.
+    #[cfg(not(debug_assertions))]
+    {
+        if let Some(embedded) = embedded_env::embedded_ms_client_id() {
+            return Some(embedded);
+        }
+    }
     if let Ok(v) = std::env::var("MS_CLIENT_ID").or_else(|_| std::env::var("BOGGED_MS_CLIENT_ID")) {
         let t = v.trim().trim_matches('"').trim_matches('\'').to_string();
         if !t.is_empty() {
@@ -17,10 +25,13 @@ fn read_dotenv_client_id() -> Option<String> {
         }
     }
     let mut candidates = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(".env"));
-        if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join(".env"));
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd.join(".env"));
+            if let Some(parent) = cwd.parent() {
+                candidates.push(parent.join(".env"));
+            }
         }
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -105,7 +116,8 @@ pub async fn poll_microsoft_login(
 ) -> LResult<Account> {
     let client_id = require_client_id(state)?;
     let mut rx = state.auth_cancel.subscribe();
-    let deadline = Utc::now().timestamp() + expires_in as i64;
+    let ttl_secs = expires_in.clamp(30, 1800) as i64;
+    let deadline = Utc::now().timestamp().saturating_add(ttl_secs);
     let wait_secs = interval.clamp(3, 15);
 
     loop {
@@ -334,7 +346,7 @@ async fn exchange_ms_token_for_minecraft(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| LauncherError::Message("Failed to obtain Minecraft UUID.".to_string()))?;
-    let formatted_uuid = if raw_id.len() == 32 {
+    let formatted_uuid = if raw_id.len() == 32 && raw_id.bytes().all(|b| b.is_ascii_hexdigit()) {
         format!(
             "{}-{}-{}-{}-{}",
             &raw_id[0..8],
