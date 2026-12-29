@@ -1,7 +1,7 @@
 import { invoke, listen } from "../api.js";
 import { ICONS } from "../icons.js";
 import { appState, runtimeState, activeInstance, appActions } from "./state.js";
-import { updaterState } from "../services/updater.js";
+import { updaterState, openChangelogModal } from "../services/updater.js";
 import { startTask, updateTask, completeTask, failTask, closeTasksPopover } from "../services/tasks.js";
 import { t, esc, toast, openExternalUrl } from "./utils.js";
 import { closeModal } from "./modal.js";
@@ -42,9 +42,18 @@ export function initTitlebar() {
   const minBtn = document.getElementById("btn-win-min");
   const maxBtn = document.getElementById("btn-win-max");
   const closeBtn = document.getElementById("btn-win-close");
+  const clBtn = document.getElementById("btn-win-changelog");
   minBtn.innerHTML = ICONS.min;
   maxBtn.innerHTML = ICONS.max;
   closeBtn.innerHTML = ICONS.close;
+  if (clBtn) {
+    clBtn.innerHTML = `${ICONS.changelog}<span class="titlebar-action-lbl">${esc(t("changelogBtn"))}</span>`;
+    clBtn.addEventListener("click", () => {
+      closeTasksPopover();
+      appActions.closeAccountMenu();
+      openChangelogModal();
+    });
+  }
   minBtn.addEventListener("click", () => invoke("win_minimize").catch(() => { }));
   maxBtn.addEventListener("click", () => invoke("win_toggle_maximize").catch(() => { }));
   closeBtn.addEventListener("click", () => invoke("win_close").catch(() => { }));

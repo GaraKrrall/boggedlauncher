@@ -2,7 +2,7 @@ import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
 import { renderMarkdown } from "../markdown.js";
 import { appState, appActions } from "../core/state.js";
-import { t, esc, toast } from "../core/utils.js";
+import { t, esc, fmtDate, toast, openExternalUrl } from "../core/utils.js";
 import { openModalSimple } from "../core/modal.js";
 
 export const updaterState = {
@@ -13,11 +13,77 @@ export const updaterState = {
   readyToApply: false
 };
 
-export async function loadReleases() {
+export async function loadReleases(limit = 10) {
   try {
-    updaterState.releases = await invoke("get_release_notes", { limit: 6 });
+    updaterState.releases = await invoke("get_release_notes", { limit });
   } catch {
     updaterState.releases = [];
+  }
+}
+
+export async function openChangelogModal() {
+  const repoClean = String(appState.settings?.githubRepo || "GaraKrrall/boggedlauncher").trim();
+  const releasesUrl = /^[\w.-]+\/[\w.-]+$/.test(repoClean)
+    ? `https://github.com/${repoClean}/releases`
+    : "https://github.com/GaraKrrall/boggedlauncher/releases";
+
+  const renderBody = (loading) => {
+    if (loading) {
+      return `<div class="cl-empty"><span class="spinner"></span><span>${esc(t("changelogLoading"))}</span></div>`;
+    }
+    const list = updaterState.releases || [];
+    if (list.length === 0) {
+      return `<div class="cl-empty">${esc(t("changelogEmpty"))}</div>`;
+    }
+    return list.map((rel, idx) => `
+      <article class="cl-entry">
+        <div class="cl-entry-head">
+          <div class="cl-entry-title-row">
+            <span class="cl-ver-pill">${esc(rel.tagName || rel.name || "")}</span>
+            ${idx === 0 ? `<span class="chip green" style="padding:2px 8px;font-size:10.5px;">${esc(t("changelogLatestBadge"))}</span>` : ""}
+            ${rel.name && rel.name !== rel.tagName ? `<span class="cl-entry-name">${esc(rel.name)}</span>` : ""}
+          </div>
+          <span class="cl-entry-date">${esc(fmtDate(rel.publishedAt))}</span>
+        </div>
+        <div class="cl-entry-body patch-md">
+          ${rel.body ? renderMarkdown(rel.body) : `<p class="md-p">${esc(t("changelogEmpty"))}</p>`}
+        </div>
+      </article>
+    `).join("");
+  };
+
+  const draw = (loading) => {
+    openModalSimple(`
+      <div class="cl-modal">
+        <div class="cl-head">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <span class="cl-head-icon">${ICONS.changelog}</span>
+            <div style="min-width:0;">
+              <div class="cl-title">${esc(t("changelogTitle"))}</div>
+              <div class="card-sub">${esc(t("changelogSub"))}</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button type="button" class="btn" id="btn-cl-github" style="height:32px;padding:0 11px;font-size:12px;">${ICONS.externalLink}<span>${esc(t("changelogViewGithub"))}</span></button>
+            <button type="button" class="icon-btn-sm" id="modal-close-btn">${ICONS.close}</button>
+          </div>
+        </div>
+        <div class="cl-list">${renderBody(loading)}</div>
+      </div>
+    `, 700);
+    document.getElementById("btn-cl-github")?.addEventListener("click", () => {
+      openExternalUrl(releasesUrl);
+    });
+  };
+
+  if (!updaterState.releases || updaterState.releases.length === 0) {
+    draw(true);
+    await loadReleases(10);
+    if (!document.getElementById("modal-root")?.classList.contains("hidden")) {
+      draw(false);
+    }
+  } else {
+    draw(false);
   }
 }
 

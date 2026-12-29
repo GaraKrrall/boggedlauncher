@@ -22,6 +22,9 @@ export function applyDocumentI18n() {
   setTitle("btn-win-min", "winMin");
   setTitle("btn-win-max", "winMax");
   setTitle("btn-win-close", "winClose");
+  setTitle("btn-win-changelog", "changelogBtn");
+  const clLbl = document.querySelector("#btn-win-changelog .titlebar-action-lbl");
+  if (clLbl) clLbl.textContent = t("changelogBtn");
 }
 
 export function esc(str) {

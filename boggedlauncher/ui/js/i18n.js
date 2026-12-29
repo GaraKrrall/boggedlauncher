@@ -581,7 +581,14 @@ const DICT = {
     taskModpackImport: "Modpack içe aktarma",
     taskModpackExport: "Modpack dışa aktarma",
     taskMinecraftDownload: "Minecraft indirmesi",
-    importModpackSub: ".mrpack veya .modpack dosyasından kur"
+    importModpackSub: ".mrpack veya .modpack dosyasından kur",
+    changelogBtn: "Değişiklik Günlüğü",
+    changelogTitle: "Sürüm Notları",
+    changelogSub: "Bogged Launcher güncellemeleri ve yenilikler",
+    changelogLoading: "Sürüm notları yükleniyor...",
+    changelogEmpty: "Henüz yayınlanmış sürüm notu bulunamadı.",
+    changelogLatestBadge: "En Güncel",
+    changelogViewGithub: "GitHub Releases"
   },
   en: {
     navHome: "Home",
@@ -1165,7 +1172,14 @@ const DICT = {
     taskModpackImport: "Modpack import",
     taskModpackExport: "Modpack export",
     taskMinecraftDownload: "Minecraft download",
-    importModpackSub: "Import from .mrpack or .modpack file"
+    importModpackSub: "Import from .mrpack or .modpack file",
+    changelogBtn: "Changelog",
+    changelogTitle: "Changelog",
+    changelogSub: "Recent Bogged Launcher updates and release notes",
+    changelogLoading: "Loading release notes...",
+    changelogEmpty: "No release notes available yet.",
+    changelogLatestBadge: "Latest",
+    changelogViewGithub: "GitHub Releases"
   }
 };
 
