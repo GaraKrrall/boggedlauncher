@@ -27,8 +27,8 @@ pub fn win_toggle_maximize(window: Window) -> LResult<bool> {
 }
 
 #[tauri::command]
-pub fn win_close(window: Window) -> LResult<()> {
-    let _ = crate::updater::apply_pending_update(false);
+pub fn win_close(state: State<'_, AppState>, window: Window) -> LResult<()> {
+    let _ = crate::updater::apply_pending_update(&state, false);
     window.close().map_err(|e| LauncherError::Message(e.to_string()))
 }
 
@@ -719,8 +719,8 @@ pub async fn download_update(
 }
 
 #[tauri::command]
-pub fn apply_pending_update(restart: bool) -> LResult<bool> {
-    crate::updater::apply_pending_update(restart)
+pub fn apply_pending_update(state: State<'_, AppState>, restart: bool) -> LResult<bool> {
+    crate::updater::apply_pending_update(&state, restart)
 }
 
 #[tauri::command]

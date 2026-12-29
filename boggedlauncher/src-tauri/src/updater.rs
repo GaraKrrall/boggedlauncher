@@ -1,11 +1,64 @@
-use crate::config::{sha256_hex, AppState, APP_VERSION};
+use crate::config::{
+    validate_github_repo, validate_https_host, validate_single_segment, write_json_atomic,
+    AppState, APP_VERSION,
+};
 use crate::error::{LResult, LauncherError};
 use crate::models::{ProgressEvent, ReleaseInfo, UpdateCheckResult};
 use futures_util::StreamExt;
 use semver::Version;
+use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
+
+const MAX_UPDATE_BYTES: u64 = 256 * 1024 * 1024;
+const ALLOWED_GITHUB_DOWNLOAD_HOSTS: &[&str] = &[
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+];
+
+fn updates_dir(state: &AppState) -> PathBuf {
+    state.data_dir().join("updates")
+}
+
+fn is_valid_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn strip_verbatim_prefix(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s.into_owned()
+    }
+}
+
+fn hash_file_sha256(path: &Path) -> LResult<String> {
+    let mut f = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    let mut total = 0u64;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total = total.saturating_add(n as u64);
+        if total > MAX_UPDATE_BYTES {
+            return Err(LauncherError::Message(
+                "Staged update file exceeds maximum allowed size.".to_string(),
+            ));
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
 
 fn parse_release(val: &serde_json::Value) -> ReleaseInfo {
     let tag_name = val
@@ -62,7 +115,6 @@ fn parse_release(val: &serde_json::Value) -> ReleaseInfo {
                 if n.ends_with(".exe") {
                     if best.is_none() || (!n.contains("setup") && !n.contains("installer")) {
                         best = Some(a);
-
                         if !n.contains("setup") && !n.contains("installer") {
                             break;
                         }
@@ -91,7 +143,8 @@ fn parse_release(val: &serde_json::Value) -> ReleaseInfo {
                 .get("digest")
                 .and_then(|v| v.as_str())
                 .and_then(|d| d.strip_prefix("sha256:"))
-                .map(|s| s.to_ascii_lowercase());
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| is_valid_sha256(s));
         }
     }
 
@@ -116,8 +169,114 @@ fn clean_version(raw: &str) -> String {
         .to_string()
 }
 
+fn validate_release_asset_url(raw_url: &str, repo: &str) -> LResult<reqwest::Url> {
+    let parsed = validate_https_host(raw_url, ALLOWED_GITHUB_DOWNLOAD_HOSTS)?;
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if host == "github.com" {
+        let expected_prefix = format!("/{}/releases/download/", repo.to_ascii_lowercase());
+        if !parsed.path().to_ascii_lowercase().starts_with(&expected_prefix) {
+            return Err(LauncherError::Message(
+                "Update download URL does not match the configured GitHub repository.".to_string(),
+            ));
+        }
+    }
+    Ok(parsed)
+}
+
+async fn resolve_verified_release_asset(
+    state: &AppState,
+    requested_tag: &str,
+) -> LResult<(String, reqwest::Url, u64, String)> {
+    let repo_raw = state.settings.lock().github_repo.clone();
+    let repo = validate_github_repo(&repo_raw)?.to_string();
+    let tag_clean = validate_single_segment(requested_tag)?.to_string();
+
+    let api_url = format!(
+        "https://api.github.com/repos/{repo}/releases/tags/{}",
+        urlencoding::encode(&tag_clean)
+    );
+    let res = state
+        .http
+        .get(&api_url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await?;
+    if !res.status().is_success() {
+        return Err(LauncherError::Message(format!(
+            "Failed to verify release metadata on GitHub: HTTP {}",
+            res.status()
+        )));
+    }
+    let val: serde_json::Value = res.json().await?;
+    if val.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err(LauncherError::Message("Draft releases cannot be installed.".to_string()));
+    }
+
+    let parsed_rel = parse_release(&val);
+    let asset_name_raw = parsed_rel.asset_name.ok_or_else(|| {
+        LauncherError::Message("No executable update asset found in this release.".to_string())
+    })?;
+    let asset_name = validate_single_segment(&asset_name_raw)?.to_string();
+    let asset_url_raw = parsed_rel.asset_url.ok_or_else(|| {
+        LauncherError::Message("No download URL found in this release.".to_string())
+    })?;
+    let asset_url = validate_release_asset_url(&asset_url_raw, &repo)?;
+    let asset_size = parsed_rel.asset_size.unwrap_or(0);
+    if asset_size > MAX_UPDATE_BYTES {
+        return Err(LauncherError::Message(
+            "Update asset exceeds maximum allowed size (256 MB).".to_string(),
+        ));
+    }
+
+    let mut sha256 = parsed_rel.asset_sha256;
+
+    if sha256.is_none() {
+        if let Some(assets) = val.get("assets").and_then(|v| v.as_array()) {
+            let sums_asset = assets.iter().find(|a| {
+                a.get("name")
+                    .and_then(|v| v.as_str())
+                    .map(|n| n.eq_ignore_ascii_case("SHA256SUMS.txt"))
+                    .unwrap_or(false)
+            });
+            if let Some(sums_url_raw) = sums_asset
+                .and_then(|a| a.get("browser_download_url"))
+                .and_then(|v| v.as_str())
+            {
+                if let Ok(sums_url) = validate_release_asset_url(sums_url_raw, &repo) {
+                    if let Ok(sums_res) = state.http.get(sums_url).send().await {
+                        if sums_res.status().is_success() {
+                            if let Ok(text) = sums_res.text().await {
+                                for line in text.lines() {
+                                    let parts: Vec<&str> = line.split_whitespace().collect();
+                                    if parts.len() >= 2 {
+                                        let candidate_hash = parts[0].trim().to_ascii_lowercase();
+                                        let candidate_file = parts[1].trim().trim_start_matches('*');
+                                        if candidate_file == asset_name && is_valid_sha256(&candidate_hash) {
+                                            sha256 = Some(candidate_hash);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let expected_sha256 = sha256.ok_or_else(|| {
+        LauncherError::Message(
+            "Update refused: GitHub release is missing a verified SHA-256 digest.".to_string(),
+        )
+    })?;
+
+    Ok((asset_name, asset_url, asset_size, expected_sha256))
+}
+
 pub async fn check_for_updates(state: &AppState) -> LResult<UpdateCheckResult> {
-    let repo = state.settings.lock().github_repo.clone();
+    let repo_raw = state.settings.lock().github_repo.clone();
+    let repo = validate_github_repo(&repo_raw)?.to_string();
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
 
     let res = state
@@ -175,8 +334,10 @@ pub async fn fetch_release_list(
     state: &AppState,
     limit: usize,
 ) -> LResult<Vec<ReleaseInfo>> {
-    let repo = state.settings.lock().github_repo.clone();
-    let url = format!("https://api.github.com/repos/{repo}/releases?per_page={limit}");
+    let repo_raw = state.settings.lock().github_repo.clone();
+    let repo = validate_github_repo(&repo_raw)?.to_string();
+    let safe_limit = limit.clamp(1, 50);
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page={safe_limit}");
 
     let res = state
         .http
@@ -190,7 +351,6 @@ pub async fn fetch_release_list(
     }
 
     let items: Vec<serde_json::Value> = res.json().await?;
-
     Ok(items.iter().map(parse_release).collect())
 }
 
@@ -198,28 +358,23 @@ pub async fn fetch_release_list(
 struct PendingUpdate {
     file_path: String,
     asset_name: String,
+    sha256: String,
 }
 
-pub async fn download_update_only(
+async fn stream_verified_update(
     app: &AppHandle,
     state: &AppState,
     release: ReleaseInfo,
-) -> LResult<String> {
-    let asset_url = release.asset_url.ok_or_else(|| {
-        LauncherError::Message(
-            "No executable update asset found in this release.".to_string(),
-        )
-    })?;
+) -> LResult<PendingUpdate> {
+    let (asset_name, asset_url, declared_size, expected_sha256) =
+        resolve_verified_release_asset(state, &release.tag_name).await?;
 
-    let asset_name = release
-        .asset_name
-        .unwrap_or_else(|| "bogged-launcher-update.exe".to_string());
+    let stage_dir = updates_dir(state);
+    fs::create_dir_all(&stage_dir)?;
+    let target_file = stage_dir.join(&asset_name);
+    let part_file = stage_dir.join(format!(".{asset_name}.{}.part", uuid::Uuid::new_v4()));
 
-    let temp_dir = std::env::temp_dir().join("bogged-launcher-update");
-    fs::create_dir_all(&temp_dir)?;
-    let target_file = temp_dir.join(&asset_name);
-
-    let res = state.http.get(&asset_url).send().await?;
+    let res = state.http.get(asset_url).send().await?;
     if !res.status().is_success() {
         return Err(LauncherError::Message(format!(
             "Failed to download update: HTTP {}",
@@ -227,15 +382,41 @@ pub async fn download_update_only(
         )));
     }
 
-    let total = res.content_length().or(release.asset_size).unwrap_or(0);
+    let total = res.content_length().unwrap_or(declared_size);
+    if total > MAX_UPDATE_BYTES {
+        return Err(LauncherError::Message(
+            "Update download exceeds 256 MB limit.".to_string(),
+        ));
+    }
+
     let mut downloaded = 0u64;
-    let mut buffer = Vec::new();
+    let mut hasher = Sha256::new();
+    let mut out = fs::File::create(&part_file)?;
     let mut stream = res.bytes_stream();
 
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk?;
-        buffer.extend_from_slice(&bytes);
-        downloaded += bytes.len() as u64;
+    while let Some(chunk_res) = stream.next().await {
+        let bytes = match chunk_res {
+            Ok(b) => b,
+            Err(e) => {
+                drop(out);
+                let _ = fs::remove_file(&part_file);
+                return Err(e.into());
+            }
+        };
+        downloaded = downloaded.saturating_add(bytes.len() as u64);
+        if downloaded > MAX_UPDATE_BYTES {
+            drop(out);
+            let _ = fs::remove_file(&part_file);
+            return Err(LauncherError::Message(
+                "Update download exceeded 256 MB limit.".to_string(),
+            ));
+        }
+        hasher.update(&bytes);
+        if let Err(e) = out.write_all(&bytes) {
+            drop(out);
+            let _ = fs::remove_file(&part_file);
+            return Err(e.into());
+        }
         let pct = if total > 0 {
             (downloaded as f64 / total as f64) * 100.0
         } else {
@@ -254,94 +435,150 @@ pub async fn download_update_only(
         );
     }
 
-    if let Some(expected) = release.asset_sha256 {
-        let actual = sha256_hex(&buffer);
-        if actual != expected {
-            return Err(LauncherError::Message(
-                "Update SHA-256 verification failed.".to_string(),
-            ));
-        }
-    }
-
-    let mut out = fs::File::create(&target_file)?;
-    out.write_all(&buffer)?;
     out.flush()?;
     drop(out);
+
+    let actual_sha256 = hex::encode(hasher.finalize());
+    if !actual_sha256.eq_ignore_ascii_case(&expected_sha256) {
+        let _ = fs::remove_file(&part_file);
+        return Err(LauncherError::Message(
+            "Update SHA-256 verification failed.".to_string(),
+        ));
+    }
+
+    if let Err(e) = fs::rename(&part_file, &target_file).or_else(|_| {
+        if target_file.exists() {
+            let _ = fs::remove_file(&target_file);
+        }
+        fs::rename(&part_file, &target_file)
+    }) {
+        let _ = fs::remove_file(&part_file);
+        return Err(e.into());
+    }
 
     let pending = PendingUpdate {
         file_path: target_file.to_string_lossy().to_string(),
         asset_name,
+        sha256: expected_sha256,
     };
-    let pending_path = temp_dir.join("pending.json");
-    fs::write(&pending_path, serde_json::to_string(&pending)?)?;
+    let pending_path = stage_dir.join("pending.json");
+    write_json_atomic(&pending_path, &pending)?;
+    Ok(pending)
+}
+
+pub async fn download_update_only(
+    app: &AppHandle,
+    state: &AppState,
+    release: ReleaseInfo,
+) -> LResult<String> {
+    let pending = stream_verified_update(app, state, release).await?;
     Ok(pending.file_path)
 }
 
-pub fn apply_pending_update(restart: bool) -> LResult<bool> {
-    let temp_dir = std::env::temp_dir().join("bogged-launcher-update");
-    let pending_path = temp_dir.join("pending.json");
+#[cfg(windows)]
+fn spawn_windows_apply_script(
+    stage_dir: &Path,
+    target_file: &Path,
+    asset_name: &str,
+    restart: bool,
+) -> LResult<()> {
+    let current_exe = std::env::current_exe()?;
+    let pid = std::process::id();
+    let script_path = stage_dir.join("apply_update.cmd");
+    let is_installer = asset_name.to_ascii_lowercase().contains("setup")
+        || asset_name.to_ascii_lowercase().contains("installer");
+
+    const STATIC_INSTALLER_SCRIPT: &str = r#"@echo off
+setlocal EnableDelayedExpansion
+:wait
+tasklist /FI "PID eq !BOGGED_UPDATE_PID!" 2>NUL | find "!BOGGED_UPDATE_PID!" >NUL
+if not errorlevel 1 (
+    timeout /t 1 /nobreak >NUL
+    goto wait
+)
+start "" "!BOGGED_UPDATE_SRC!"
+del "%~f0"
+"#;
+
+    const STATIC_REPLACE_SCRIPT: &str = r#"@echo off
+setlocal EnableDelayedExpansion
+:wait
+tasklist /FI "PID eq !BOGGED_UPDATE_PID!" 2>NUL | find "!BOGGED_UPDATE_PID!" >NUL
+if not errorlevel 1 (
+    timeout /t 1 /nobreak >NUL
+    goto wait
+)
+move /Y "!BOGGED_UPDATE_SRC!" "!BOGGED_UPDATE_DST!"
+if "!BOGGED_UPDATE_RELAUNCH!"=="1" (
+    start "" "!BOGGED_UPDATE_DST!"
+)
+del "%~f0"
+"#;
+
+    let template = if is_installer {
+        STATIC_INSTALLER_SCRIPT
+    } else {
+        STATIC_REPLACE_SCRIPT
+    };
+    fs::write(&script_path, template)?;
+
+    let src_clean = strip_verbatim_prefix(target_file);
+    let dst_clean = strip_verbatim_prefix(&current_exe);
+    let script_clean = strip_verbatim_prefix(&script_path);
+
+    let mut cmd = std::process::Command::new("cmd.exe");
+    cmd.args(["/D", "/C", &script_clean])
+        .env("BOGGED_UPDATE_SRC", src_clean)
+        .env("BOGGED_UPDATE_DST", dst_clean)
+        .env("BOGGED_UPDATE_PID", pid.to_string())
+        .env("BOGGED_UPDATE_RELAUNCH", if restart { "1" } else { "0" });
+    crate::config::apply_no_window(&mut cmd);
+    cmd.spawn()?;
+    Ok(())
+}
+
+pub fn apply_pending_update(state: &AppState, restart: bool) -> LResult<bool> {
+    let stage_dir = updates_dir(state);
+    let pending_path = stage_dir.join("pending.json");
     if !pending_path.exists() {
         return Ok(false);
     }
     let raw = fs::read_to_string(&pending_path)?;
     let pending: PendingUpdate = serde_json::from_str(&raw)?;
-    let target_file = std::path::PathBuf::from(&pending.file_path);
+    validate_single_segment(&pending.asset_name)?;
+    if !is_valid_sha256(&pending.sha256) {
+        let _ = fs::remove_file(&pending_path);
+        return Err(LauncherError::Message("Invalid staged update digest.".to_string()));
+    }
+
+    let stage_canon = fs::canonicalize(&stage_dir)?;
+    let target_file = PathBuf::from(&pending.file_path);
     if !target_file.exists() {
         let _ = fs::remove_file(&pending_path);
         return Ok(false);
     }
+    let target_canon = fs::canonicalize(&target_file)?;
+    if !target_canon.starts_with(&stage_canon) {
+        let _ = fs::remove_file(&pending_path);
+        return Err(LauncherError::Message(
+            "Staged update path escapes the updates directory.".to_string(),
+        ));
+    }
+
+    let actual_sha256 = hash_file_sha256(&target_canon)?;
+    if !actual_sha256.eq_ignore_ascii_case(&pending.sha256) {
+        let _ = fs::remove_file(&pending_path);
+        let _ = fs::remove_file(&target_canon);
+        return Err(LauncherError::Message(
+            "Staged update failed SHA-256 re-verification before apply.".to_string(),
+        ));
+    }
+
+    let _ = fs::remove_file(&pending_path);
 
     #[cfg(windows)]
     {
-        let current_exe = std::env::current_exe()?;
-        let pid = std::process::id();
-        let script_path = temp_dir.join("apply_update.cmd");
-        let is_installer = pending.asset_name.to_ascii_lowercase().contains("setup")
-            || pending.asset_name.to_ascii_lowercase().contains("installer");
-        let relaunch = if restart {
-            format!(r#"start "" "{}""#, current_exe.to_string_lossy())
-        } else {
-            String::new()
-        };
-
-        let script = if is_installer {
-            format!(
-                r#"@echo off
-:wait
-tasklist /FI "PID eq {pid}" 2>NUL | find "{pid}" >NUL
-if not errorlevel 1 (
-    timeout /t 1 /nobreak >NUL
-    goto wait
-)
-start "" "{}"
-del "%~f0"
-"#,
-                target_file.to_string_lossy()
-            )
-        } else {
-            format!(
-                r#"@echo off
-:wait
-tasklist /FI "PID eq {pid}" 2>NUL | find "{pid}" >NUL
-if not errorlevel 1 (
-    timeout /t 1 /nobreak >NUL
-    goto wait
-)
-move /Y "{}" "{}"
-{relaunch}
-del "%~f0"
-"#,
-                target_file.to_string_lossy(),
-                current_exe.to_string_lossy()
-            )
-        };
-
-        fs::write(&script_path, script)?;
-        let _ = fs::remove_file(&pending_path);
-        let mut cmd = std::process::Command::new("cmd.exe");
-        cmd.args(["/C", script_path.to_string_lossy().as_ref()]);
-        crate::config::apply_no_window(&mut cmd);
-        cmd.spawn()?;
+        spawn_windows_apply_script(&stage_canon, &target_canon, &pending.asset_name, restart)?;
         if restart {
             std::process::exit(0);
         }
@@ -350,9 +587,8 @@ del "%~f0"
 
     #[cfg(not(windows))]
     {
-        let _ = fs::remove_file(&pending_path);
         if restart {
-            let _ = open::that(&target_file);
+            let _ = open::that(&target_canon);
         }
         Ok(true)
     }
@@ -363,138 +599,7 @@ pub async fn download_and_apply_update(
     state: &AppState,
     release: ReleaseInfo,
 ) -> LResult<()> {
-    let asset_url = release
-        .asset_url
-        .ok_or_else(|| {
-            LauncherError::Message(
-                "No executable update file found in this release.".to_string(),
-            )
-        })?;
-
-    let asset_name = release
-        .asset_name
-        .unwrap_or_else(|| "bogged-launcher-update.exe".to_string());
-
-    let temp_dir = std::env::temp_dir().join("bogged-launcher-update");
-    fs::create_dir_all(&temp_dir)?;
-
-    let target_file = temp_dir.join(&asset_name);
-
-    let res = state.http.get(&asset_url).send().await?;
-
-    if !res.status().is_success() {
-        return Err(LauncherError::Message(format!(
-            "Failed to download update: HTTP {}",
-            res.status()
-        )));
-    }
-
-    let total = res.content_length().or(release.asset_size).unwrap_or(0);
-
-    let mut downloaded = 0u64;
-    let mut buffer = Vec::new();
-    let mut stream = res.bytes_stream();
-
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk?;
-
-        buffer.extend_from_slice(&bytes);
-        downloaded += bytes.len() as u64;
-
-        let pct = if total > 0 {
-            (downloaded as f64 / total as f64) * 100.0
-        } else {
-            0.0
-        };
-
-        let _ = app.emit(
-            "update-progress",
-            ProgressEvent {
-                instance_id: None,
-                stage: "update".to_string(),
-                label: format!(
-                    "Downloading update: {:.1} MB",
-                    downloaded as f64 / 1048576.0
-                ),
-                current: downloaded,
-                total,
-                percent: pct,
-            },
-        );
-    }
-
-    if let Some(expected) = release.asset_sha256 {
-        let actual = sha256_hex(&buffer);
-
-        if actual != expected {
-            return Err(LauncherError::Message(
-                "SHA-256 verification failed for the downloaded update.".to_string(),
-            ));
-        }
-    }
-
-    let mut out = fs::File::create(&target_file)?;
-    out.write_all(&buffer)?;
-    out.flush()?;
-    drop(out);
-
-    #[cfg(windows)]
-    {
-        let current_exe = std::env::current_exe()?;
-        let pid = std::process::id();
-
-        let script_path = temp_dir.join("apply_update.cmd");
-
-        let is_installer = asset_name.to_ascii_lowercase().contains("setup")
-            || asset_name.to_ascii_lowercase().contains("installer");
-
-        let script = if is_installer {
-            format!(
-                r#"@echo off
-:wait
-tasklist /FI "PID eq {pid}" 2>NUL | find "{pid}" >NUL
-if not errorlevel 1 (
-    timeout /t 1 /nobreak >NUL
-    goto wait
-)
-start "" "{}"
-del "%~f0"
-"#,
-                target_file.to_string_lossy()
-            )
-        } else {
-            format!(
-                r#"@echo off
-:wait
-tasklist /FI "PID eq {pid}" 2>NUL | find "{pid}" >NUL
-if not errorlevel 1 (
-    timeout /t 1 /nobreak >NUL
-    goto wait
-)
-move /Y "{}" "{}"
-start "" "{}"
-del "%~f0"
-"#,
-                target_file.to_string_lossy(),
-                current_exe.to_string_lossy(),
-                current_exe.to_string_lossy()
-            )
-        };
-
-        fs::write(&script_path, script)?;
-
-        let mut cmd = std::process::Command::new("cmd.exe");
-        cmd.args(["/C", script_path.to_string_lossy().as_ref()]);
-
-        crate::config::apply_no_window(&mut cmd);
-
-        cmd.spawn()?;
-        std::process::exit(0);
-    }
-
-    #[cfg(not(windows))]
-    {
-        let _ = open::that(&target_file);
-        Ok(())
-    }
+    let _ = stream_verified_update(app, state, release).await?;
+    apply_pending_update(state, true)?;
+    Ok(())
 }
