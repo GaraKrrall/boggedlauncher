@@ -588,7 +588,8 @@ const DICT = {
     changelogLoading: "Sürüm notları yükleniyor...",
     changelogEmpty: "Henüz yayınlanmış sürüm notu bulunamadı.",
     changelogLatestBadge: "En Güncel",
-    changelogViewGithub: "GitHub Releases"
+    changelogViewGithub: "GitHub Releases",
+    noRunningInstances: "Çalışan örnek yok"
   },
   en: {
     navHome: "Home",
@@ -1179,7 +1180,8 @@ const DICT = {
     changelogLoading: "Loading release notes...",
     changelogEmpty: "No release notes available yet.",
     changelogLatestBadge: "Latest",
-    changelogViewGithub: "GitHub Releases"
+    changelogViewGithub: "GitHub Releases",
+    noRunningInstances: "No running instances"
   }
 };
 

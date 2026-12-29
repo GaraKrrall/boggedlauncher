@@ -38,20 +38,64 @@ export function initResponsiveScale() {
   window.addEventListener("resize", apply);
 }
 
+export function syncTitlebarRunningPill() {
+  const pill = document.getElementById("titlebar-running-pill");
+  const label = document.getElementById("titlebar-running-label");
+  if (!pill || !label) return;
+
+  const runningIds = Array.from(runtimeState.running || []);
+  const launchingIds = Array.from(runtimeState.launching || []).filter((id) => !runtimeState.running.has(id));
+  const progressIds = Object.keys(runtimeState.progress || {}).filter(
+    (id) => !runtimeState.running.has(id) && !runtimeState.launching.has(id)
+  );
+  const activeIds = [...runningIds, ...launchingIds, ...progressIds];
+
+  if (activeIds.length === 0) {
+    pill.classList.remove("is-running", "is-launching");
+    pill.dataset.instId = "";
+    const txt = t("noRunningInstances");
+    label.textContent = txt;
+    pill.title = txt;
+    return;
+  }
+
+  const primaryId = activeIds[0];
+  const inst = appState.store?.instances?.find((i) => i.id === primaryId);
+  const baseName = inst?.name || primaryId;
+  const display = activeIds.length > 1 ? `${baseName} +${activeIds.length - 1}` : baseName;
+  const isRunning = runningIds.length > 0;
+
+  pill.classList.toggle("is-running", isRunning);
+  pill.classList.toggle("is-launching", !isRunning);
+  pill.dataset.instId = primaryId;
+  label.textContent = display;
+  pill.title = `${display} · ${isRunning ? t("running") : t("launching")}`;
+}
+
 export function initTitlebar() {
   const minBtn = document.getElementById("btn-win-min");
   const maxBtn = document.getElementById("btn-win-max");
   const closeBtn = document.getElementById("btn-win-close");
   const clBtn = document.getElementById("btn-win-changelog");
+  const runPill = document.getElementById("titlebar-running-pill");
   minBtn.innerHTML = ICONS.min;
   maxBtn.innerHTML = ICONS.max;
   closeBtn.innerHTML = ICONS.close;
   if (clBtn) {
-    clBtn.innerHTML = `${ICONS.changelog}<span class="titlebar-action-lbl">${esc(t("changelogBtn"))}</span>`;
+    clBtn.innerHTML = ICONS.changelog;
     clBtn.addEventListener("click", () => {
       closeTasksPopover();
       appActions.closeAccountMenu();
       openChangelogModal();
+    });
+  }
+  if (runPill) {
+    runPill.addEventListener("click", () => {
+      const id = runPill.dataset.instId;
+      if (!id) return;
+      closeTasksPopover();
+      appActions.closeAccountMenu();
+      appActions.switchToInstance(id);
     });
   }
   minBtn.addEventListener("click", () => invoke("win_minimize").catch(() => { }));
@@ -203,6 +247,7 @@ export async function initListeners() {
       progress: Math.round(p.percent || 0)
     });
     syncSidebarInstanceState(p.instanceId);
+    syncTitlebarRunningPill();
     const inst = activeInstance();
     if (inst && inst.id === p.instanceId && appState.tab === "instance") {
       updateProgressDom(p);
@@ -242,6 +287,7 @@ export async function initListeners() {
       });
     }
     syncSidebarInstanceState(id);
+    syncTitlebarRunningPill();
     if (activeInstance()?.id === id && appState.tab === "instance") {
       document.getElementById("live-progress-strip")?.classList.add("hidden");
       syncPlayButtonDom(id);
@@ -256,6 +302,7 @@ export async function initListeners() {
     runtimeState.stopping.delete(id);
     delete runtimeState.progress[id];
     syncSidebarInstanceState(id);
+    syncTitlebarRunningPill();
     if (activeInstance()?.id === id && appState.tab === "instance") {
       document.getElementById("live-progress-strip")?.classList.add("hidden");
       syncPlayButtonDom(id);
@@ -270,6 +317,7 @@ export async function initListeners() {
       runtimeState.stopping.delete(id);
       delete runtimeState.progress[id];
       syncSidebarInstanceState(id);
+      syncTitlebarRunningPill();
       if (activeInstance()?.id === id && appState.tab === "instance") {
         document.getElementById("live-progress-strip")?.classList.add("hidden");
         syncPlayButtonDom(id);

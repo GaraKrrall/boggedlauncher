@@ -15,7 +15,11 @@
     </div>
     <div class="titlebar-drag" data-tauri-drag-region></div>
     <div class="titlebar-actions">
-      <button id="btn-win-changelog" class="titlebar-action-btn" type="button" title="Changelog" aria-label="Changelog"></button>
+      <button id="btn-win-changelog" class="titlebar-icon-btn" type="button" title="Changelog" aria-label="Changelog"></button>
+      <button id="titlebar-running-pill" class="titlebar-running-pill" type="button" title="No running instances">
+        <span class="running-pill-dot"></span>
+        <span id="titlebar-running-label" class="running-pill-label">No running instances</span>
+      </button>
     </div>
     <div class="titlebar-controls">
       <button id="btn-win-min" class="win-btn" type="button" title="Minimize" aria-label="Minimize"></button>

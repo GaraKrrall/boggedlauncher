@@ -2,7 +2,7 @@ import { invoke } from "./api.js";
 import { disposeSettingsEvents } from "./settings.js";
 import { appState, runtimeState, appActions, initModMetaCache } from "./core/state.js";
 import { applyAccent, applyDocumentI18n, toast } from "./core/utils.js";
-import { initTitlebar, initListeners, initResponsiveScale } from "./core/events.js";
+import { initTitlebar, initListeners, initResponsiveScale, syncTitlebarRunningPill } from "./core/events.js";
 import { authState, openLoginScreen, renderLoginView, bindLoginEvents } from "./pages/login.js";
 import { renderSidebar, bindShellEvents, closeAccountMenu, renderSettingsPage, bindSettingsEvents } from "./pages/shell.js";
 import { renderHomeGridPage, bindHomeGridEvents, switchToInstance } from "./pages/home.js";
@@ -78,6 +78,7 @@ function render() {
     disposeSettingsEvents();
     applyAccent();
     applyDocumentI18n();
+    syncTitlebarRunningPill();
     const root = document.getElementById("app");
     if (!root || !appState.settings || !appState.store) return;
 
