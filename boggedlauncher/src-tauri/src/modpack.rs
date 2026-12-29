@@ -1,4 +1,7 @@
-use crate::config::{sha1_hex, AppState};
+use crate::config::{
+    is_safe_image_data_url, safe_rel_join, sha1_hex, validate_single_segment, validate_version_id,
+    AppState,
+};
 use crate::error::{LResult, LauncherError};
 use crate::instance::{create_instance, get_instance};
 use crate::models::{
@@ -6,13 +9,93 @@ use crate::models::{
     ProgressEvent,
 };
 use crate::mods::download_with_hashes;
+use base64::Engine;
 use chrono::Utc;
+use image::ImageFormat;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tauri::{AppHandle, Emitter};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_TOTAL_EXTRACT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: usize = 20_000;
+const MAX_ICON_BYTES: usize = 5 * 1024 * 1024;
+
+fn read_zip_entry_limited_string<R: Read>(entry: R, max_bytes: u64) -> LResult<String> {
+    let mut limited = entry.take(max_bytes.saturating_add(1));
+    let mut raw = String::new();
+    limited.read_to_string(&mut raw)?;
+    if raw.len() as u64 > max_bytes {
+        return Err(LauncherError::Message(
+            "Modpack manifest exceeds maximum allowed size.".to_string(),
+        ));
+    }
+    Ok(raw)
+}
+
+/// Filters JVM arguments imported from untrusted .modpack files to an allowlist of
+/// benign GC/memory tuning flags, blocking RCE flags such as -javaagent, -agentlib,
+/// -agentpath, -XX:OnError, -XX:OnOutOfMemoryError, -D*, or @argfiles.
+fn sanitize_modpack_jvm_args(raw: Option<&str>) -> Option<String> {
+    let text = raw?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let safe_tokens: Vec<&str> = text
+        .split_whitespace()
+        .filter(|tok| {
+            let is_safe_flag = matches!(
+                *tok,
+                "-XX:+UseG1GC"
+                    | "-XX:+UseZGC"
+                    | "-XX:+ZGenerational"
+                    | "-XX:+UseShenandoahGC"
+                    | "-XX:+ParallelRefProcEnabled"
+                    | "-XX:+UnlockExperimentalVMOptions"
+                    | "-XX:+DisableExplicitGC"
+                    | "-XX:+AlwaysPreTouch"
+                    | "-XX:+PerfDisableSharedMem"
+                    | "-XX:+UseStringDeduplication"
+            ) || {
+                let numeric_xx_prefixes = [
+                    "-XX:MaxGCPauseMillis=",
+                    "-XX:G1NewSizePercent=",
+                    "-XX:G1MaxNewSizePercent=",
+                    "-XX:G1HeapRegionSize=",
+                    "-XX:G1ReservePercent=",
+                    "-XX:G1HeapWastePercent=",
+                    "-XX:G1MixedGCCountTarget=",
+                    "-XX:InitiatingHeapOccupancyPercent=",
+                    "-XX:G1MixedGCLiveThresholdPercent=",
+                    "-XX:G1RSetUpdatingPauseTimePercent=",
+                    "-XX:SurvivorRatio=",
+                    "-XX:MaxTenuringThreshold=",
+                ];
+                numeric_xx_prefixes.iter().any(|prefix| {
+                    if let Some(val) = tok.strip_prefix(prefix) {
+                        !val.is_empty()
+                            && val.len() <= 16
+                            && val
+                                .chars()
+                                .all(|c| c.is_ascii_digit() || matches!(c, 'M' | 'm' | 'K' | 'k' | 'G' | 'g'))
+                    } else {
+                        false
+                    }
+                })
+            };
+            is_safe_flag
+        })
+        .collect();
+    if safe_tokens.is_empty() {
+        None
+    } else {
+        Some(safe_tokens.join(" "))
+    }
+}
 
 pub struct ExportOptions {
     pub description: String,
@@ -106,11 +189,33 @@ pub fn export_instance_modpack(
     }
 
     if let Some(icon_p) = &inst.custom_icon_path {
-        let p = Path::new(icon_p);
-        if p.exists() {
-            let bytes = fs::read(p)?;
-            zip.start_file("icon.png", zopt)?;
-            zip.write_all(&bytes)?;
+        if is_safe_image_data_url(icon_p) {
+            if let Some(b64) = icon_p.split_once(";base64,").map(|(_, b)| b) {
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                    if bytes.len() <= MAX_ICON_BYTES {
+                        zip.start_file("icon.png", zopt)?;
+                        zip.write_all(&bytes)?;
+                    }
+                }
+            }
+        } else {
+            let p = Path::new(icon_p);
+            if let Ok(canon_p) = fs::canonicalize(p) {
+                let in_inst = fs::canonicalize(&inst_dir)
+                    .map(|r| canon_p.starts_with(&r))
+                    .unwrap_or(false);
+                let in_wardrobe = fs::canonicalize(state.wardrobe_dir())
+                    .map(|r| canon_p.starts_with(&r))
+                    .unwrap_or(false);
+                if (in_inst || in_wardrobe)
+                    && canon_p.is_file()
+                    && fs::metadata(&canon_p).map(|m| m.len() as usize <= MAX_ICON_BYTES).unwrap_or(false)
+                {
+                    let bytes = fs::read(&canon_p)?;
+                    zip.start_file("icon.png", zopt)?;
+                    zip.write_all(&bytes)?;
+                }
+            }
         }
     }
 
@@ -163,15 +268,21 @@ fn add_dir_to_zip(
     let mut stack = vec![src_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir)?.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
             let p = entry.path();
-            if p.is_dir() {
+            if ft.is_dir() {
                 stack.push(p);
-            } else if p.is_file() {
+            } else if ft.is_file() {
                 if let Ok(rel) = p.strip_prefix(src_dir) {
                     let arc_name = format!("{prefix}/{}", rel.to_string_lossy().replace('\\', "/"));
-                    let bytes = fs::read(&p)?;
+                    let mut f = File::open(&p)?;
                     zip.start_file(arc_name, zopt)?;
-                    zip.write_all(&bytes)?;
+                    std::io::copy(&mut f, zip)?;
                     added = true;
                 }
             }
@@ -189,8 +300,7 @@ pub fn inspect_modpack(path: &Path) -> LResult<ModpackPreview> {
     let mut archive = ZipArchive::new(file)?;
 
     if let Ok(mut entry) = archive.by_name("bogged.manifest.json") {
-        let mut raw = String::new();
-        entry.read_to_string(&mut raw)?;
+        let raw = read_zip_entry_limited_string(&mut entry, MAX_MANIFEST_BYTES)?;
         let m: ModpackManifest = serde_json::from_str(&raw)?;
         return Ok(ModpackPreview {
             path: path.to_string_lossy().to_string(),
@@ -210,8 +320,7 @@ pub fn inspect_modpack(path: &Path) -> LResult<ModpackPreview> {
     }
 
     if let Ok(mut entry) = archive.by_name("modrinth.index.json") {
-        let mut raw = String::new();
-        entry.read_to_string(&mut raw)?;
+        let raw = read_zip_entry_limited_string(&mut entry, MAX_MANIFEST_BYTES)?;
         let idx: serde_json::Value = serde_json::from_str(&raw)?;
         let (mc_ver, loader, loader_ver) = parse_mrpack_deps(&idx);
         let mod_count = idx
@@ -289,12 +398,25 @@ async fn import_bogged_modpack(
 ) -> LResult<InstanceConfig> {
     let file = File::open(path)?;
     let mut archive = ZipArchive::new(file)?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(LauncherError::Message(
+            "Modpack archive contains too many entries.".to_string(),
+        ));
+    }
     let manifest: ModpackManifest = {
         let mut entry = archive.by_name("bogged.manifest.json")?;
-        let mut raw = String::new();
-        entry.read_to_string(&mut raw)?;
+        let raw = read_zip_entry_limited_string(&mut entry, MAX_MANIFEST_BYTES)?;
         serde_json::from_str(&raw)?
     };
+    if manifest.loader != LoaderType::Bedrock {
+        validate_version_id(&manifest.minecraft_version)?;
+    }
+    if let Some(ref lv) = manifest.loader_version {
+        if !lv.trim().is_empty() {
+            validate_version_id(lv)?;
+        }
+    }
+
     let name = override_name
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| manifest.name.clone());
@@ -310,40 +432,74 @@ async fn import_bogged_modpack(
     )?;
     inst.description = manifest.description.clone();
     inst.ram_mb = manifest.recommended_ram_mb;
-    inst.jvm_args = manifest.jvm_args.clone();
+    // Sanitize untrusted modpack JVM flags to safe GC/memory flags only.
+    inst.jvm_args = sanitize_modpack_jvm_args(manifest.jvm_args.as_deref());
     let inst_dir = state.instance_dir(&inst.slug);
 
+    let mut total_written = 0u64;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
+        let entry = archive.by_index(i)?;
+        if entry.is_dir() || entry.is_symlink() {
+            continue;
+        }
         let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
             continue;
         };
         let rel_str = rel.to_string_lossy().replace('\\', "/");
-        if rel_str == "bogged.manifest.json" || entry.is_dir() {
+        if rel_str.eq_ignore_ascii_case("bogged.manifest.json")
+            || rel_str.eq_ignore_ascii_case("instance.json")
+        {
             continue;
         }
-        let target = inst_dir.join(&rel);
+        let target = safe_rel_join(&inst_dir, &rel_str)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
         let mut out = File::create(&target)?;
-        std::io::copy(&mut entry, &mut out)?;
-        if rel_str == "icon.png" {
-            inst.custom_icon_path = Some(target.to_string_lossy().to_string());
+        let mut limited = entry.take(MAX_ENTRY_BYTES.saturating_add(1));
+        let written = std::io::copy(&mut limited, &mut out)?;
+        drop(out);
+        if written > MAX_ENTRY_BYTES {
+            let _ = fs::remove_file(&target);
+            return Err(LauncherError::Message(
+                "Modpack archive entry exceeds maximum size.".to_string(),
+            ));
+        }
+        total_written = total_written.saturating_add(written);
+        if total_written > MAX_TOTAL_EXTRACT_BYTES {
+            let _ = fs::remove_file(&target);
+            return Err(LauncherError::Message(
+                "Modpack archive exceeds maximum extracted size.".to_string(),
+            ));
+        }
+        if rel_str.eq_ignore_ascii_case("icon.png") && (written as usize) <= MAX_ICON_BYTES {
+            if let Ok(bytes) = fs::read(&target) {
+                if image::guess_format(&bytes).ok() == Some(ImageFormat::Png) {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    inst.custom_icon_path = Some(format!("data:image/png;base64,{b64}"));
+                }
+            }
         }
     }
     drop(archive);
 
     let total_mods = manifest.mods.len() as u64;
     for (idx, m) in manifest.mods.iter().enumerate() {
-        let clean = m.filename.trim_end_matches(".disabled").to_string();
+        let safe_fname = validate_single_segment(&m.filename, "modpack mod filename")?;
+        if !safe_fname.ends_with(".jar") && !safe_fname.ends_with(".jar.disabled") {
+            return Err(LauncherError::Message(format!(
+                "Invalid mod filename in modpack manifest: {}",
+                m.filename
+            )));
+        }
+        let clean = safe_fname.trim_end_matches(".disabled").to_string();
         if let (Some(pid), Some(vid), Some(url)) = (&m.project_id, &m.version_id, &m.source_url) {
             inst.mod_origins.insert(
                 clean,
                 ModOrigin {
                     project_id: pid.clone(),
                     version_id: vid.clone(),
-                    title: m.title.clone().unwrap_or_else(|| m.filename.clone()),
+                    title: m.title.clone().unwrap_or_else(|| safe_fname.to_string()),
                     download_url: url.clone(),
                     sha1: m.sha1.clone(),
                     sha512: m.sha512.clone(),
@@ -353,7 +509,7 @@ async fn import_bogged_modpack(
         }
         if !m.embedded {
             if let Some(url) = &m.source_url {
-                let dest = inst_dir.join("mods").join(&m.filename);
+                let dest = inst_dir.join("mods").join(safe_fname);
                 download_with_hashes(&state.http, url, &dest, Some(&m.sha1), m.sha512.as_deref()).await?;
             }
         }
@@ -370,6 +526,12 @@ async fn import_bogged_modpack(
         );
     }
 
+    {
+        let mut store = state.store.lock();
+        if let Some(target) = store.instances.iter_mut().find(|i| i.id == inst.id) {
+            target.mod_origins = inst.mod_origins.clone();
+        }
+    }
     crate::instance::update_instance(state, inst)
 }
 
@@ -381,13 +543,25 @@ async fn import_mrpack(
 ) -> LResult<InstanceConfig> {
     let file = File::open(path)?;
     let mut archive = ZipArchive::new(file)?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(LauncherError::Message(
+            "Modpack archive contains too many entries.".to_string(),
+        ));
+    }
     let idx: serde_json::Value = {
         let mut entry = archive.by_name("modrinth.index.json")?;
-        let mut raw = String::new();
-        entry.read_to_string(&mut raw)?;
+        let raw = read_zip_entry_limited_string(&mut entry, MAX_MANIFEST_BYTES)?;
         serde_json::from_str(&raw)?
     };
     let (mc_ver, loader, loader_ver) = parse_mrpack_deps(&idx);
+    if loader != LoaderType::Bedrock {
+        validate_version_id(&mc_ver)?;
+    }
+    if let Some(ref lv) = loader_ver {
+        if !lv.trim().is_empty() {
+            validate_version_id(lv)?;
+        }
+    }
     let name = override_name
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| idx.get("name").and_then(|v| v.as_str()).unwrap_or("Modpack").to_string());
@@ -395,15 +569,16 @@ async fn import_mrpack(
     inst.description = idx.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let inst_dir = state.instance_dir(&inst.slug);
 
+    let mut total_written = 0u64;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
+        let entry = archive.by_index(i)?;
+        if entry.is_dir() || entry.is_symlink() {
+            continue;
+        }
         let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
             continue;
         };
         let rel_str = rel.to_string_lossy().replace('\\', "/");
-        if entry.is_dir() {
-            continue;
-        }
         let stripped = if let Some(s) = rel_str.strip_prefix("overrides/") {
             Some(s)
         } else {
@@ -412,12 +587,30 @@ async fn import_mrpack(
         let Some(dest_rel) = stripped else {
             continue;
         };
-        let target = safe_join(&inst_dir, dest_rel)?;
+        if dest_rel.eq_ignore_ascii_case("instance.json") {
+            continue;
+        }
+        let target = safe_rel_join(&inst_dir, dest_rel)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut out = File::create(target)?;
-        std::io::copy(&mut entry, &mut out)?;
+        let mut out = File::create(&target)?;
+        let mut limited = entry.take(MAX_ENTRY_BYTES.saturating_add(1));
+        let written = std::io::copy(&mut limited, &mut out)?;
+        drop(out);
+        if written > MAX_ENTRY_BYTES {
+            let _ = fs::remove_file(&target);
+            return Err(LauncherError::Message(
+                "Modpack override entry exceeds maximum size.".to_string(),
+            ));
+        }
+        total_written = total_written.saturating_add(written);
+        if total_written > MAX_TOTAL_EXTRACT_BYTES {
+            let _ = fs::remove_file(&target);
+            return Err(LauncherError::Message(
+                "Modpack archive exceeds maximum extracted size.".to_string(),
+            ));
+        }
     }
     drop(archive);
 
@@ -430,6 +623,9 @@ async fn import_mrpack(
                 }
             }
             let rel_path = item.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            if rel_path.eq_ignore_ascii_case("instance.json") {
+                continue;
+            }
             let Some(url) = item
                 .get("downloads")
                 .and_then(|v| v.as_array())
@@ -440,7 +636,7 @@ async fn import_mrpack(
             };
             let sha1 = item.pointer("/hashes/sha1").and_then(|v| v.as_str());
             let sha512 = item.pointer("/hashes/sha512").and_then(|v| v.as_str());
-            let dest = safe_join(&inst_dir, rel_path)?;
+            let dest = safe_rel_join(&inst_dir, rel_path)?;
             download_with_hashes(&state.http, url, &dest, sha1, sha512).await?;
             let _ = app.emit(
                 "launch-progress",
@@ -457,12 +653,4 @@ async fn import_mrpack(
     }
 
     crate::instance::update_instance(state, inst)
-}
-
-fn safe_join(root: &Path, rel: &str) -> LResult<PathBuf> {
-    let normalized = rel.replace('\\', "/");
-    if normalized.starts_with('/') || normalized.contains("..") || normalized.contains(':') {
-        return Err(LauncherError::Message(format!("Guvenli olmayan arsiv yolu: {rel}")));
-    }
-    Ok(root.join(normalized))
 }

@@ -27,8 +27,8 @@ pub fn win_toggle_maximize(window: Window) -> LResult<bool> {
 }
 
 #[tauri::command]
-pub fn win_close(window: Window) -> LResult<()> {
-    let _ = crate::updater::apply_pending_update(false);
+pub fn win_close(window: Window, state: State<'_, AppState>) -> LResult<()> {
+    let _ = crate::updater::apply_pending_update(&state, false);
     window.close().map_err(|e| LauncherError::Message(e.to_string()))
 }
 
@@ -45,7 +45,7 @@ pub fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
     };
 
     let store = {
-        state.store.lock().clone()
+        state.store.lock().redacted_for_ipc()
     };
 
     let data_dir = settings.data_dir.clone();
@@ -71,9 +71,19 @@ pub fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
 }
 
 #[tauri::command]
-pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> LResult<AppSettings> {
+pub fn save_settings(state: State<'_, AppState>, mut settings: AppSettings) -> LResult<AppSettings> {
+    // Validate security-sensitive settings before mutating state or persisting to disk.
+    settings.github_repo = crate::config::validate_github_repo(&settings.github_repo)?;
+    if !settings.java_path.trim().is_empty() {
+        crate::config::validate_java_executable(&settings.java_path)?;
+    }
+    settings.concurrent_downloads = settings.concurrent_downloads.clamp(1, 24);
+    let previous = state.settings.lock().clone();
     *state.settings.lock() = settings.clone();
-    state.save_settings()?;
+    if let Err(err) = state.save_settings() {
+        *state.settings.lock() = previous;
+        return Err(err);
+    }
     Ok(settings)
 }
 
@@ -89,7 +99,9 @@ pub async fn poll_ms_login(
     interval: u64,
     expires_in: u64,
 ) -> LResult<Account> {
-    crate::auth::poll_microsoft_login(&state, &device_code, interval, expires_in).await
+    crate::auth::poll_microsoft_login(&state, &device_code, interval, expires_in)
+        .await
+        .map(|a| a.redacted())
 }
 
 #[tauri::command]
@@ -99,12 +111,14 @@ pub fn cancel_ms_login(state: State<'_, AppState>) {
 
 #[tauri::command]
 pub async fn refresh_account(state: State<'_, AppState>, account_id: String) -> LResult<Account> {
-    crate::auth::refresh_account(&state, &account_id).await
+    crate::auth::refresh_account(&state, &account_id)
+        .await
+        .map(|a| a.redacted())
 }
 
 #[tauri::command]
 pub fn select_account(state: State<'_, AppState>, account_id: String) -> LResult<Account> {
-    crate::auth::select_account(&state, &account_id)
+    crate::auth::select_account(&state, &account_id).map(|a| a.redacted())
 }
 
 #[tauri::command]
@@ -637,7 +651,9 @@ pub fn delete_skin(state: State<'_, AppState>, skin_id: String) -> LResult<()> {
 
 #[tauri::command]
 pub async fn apply_skin(state: State<'_, AppState>, skin_id: String, variant: String) -> LResult<Account> {
-    crate::skin::apply_skin_for_active(&state, &skin_id, &variant).await
+    crate::skin::apply_skin_for_active(&state, &skin_id, &variant)
+        .await
+        .map(|a| a.redacted())
 }
 
 #[tauri::command]
@@ -666,7 +682,9 @@ pub async fn set_active_cape(
     cape_id: Option<String>,
     is_local: bool,
 ) -> LResult<Account> {
-    crate::skin::set_active_cape(&state, cape_id, is_local).await
+    crate::skin::set_active_cape(&state, cape_id, is_local)
+        .await
+        .map(|a| a.redacted())
 }
 
 #[tauri::command]
@@ -694,8 +712,8 @@ pub async fn download_update(
 }
 
 #[tauri::command]
-pub fn apply_pending_update(restart: bool) -> LResult<bool> {
-    crate::updater::apply_pending_update(restart)
+pub fn apply_pending_update(state: State<'_, AppState>, restart: bool) -> LResult<bool> {
+    crate::updater::apply_pending_update(&state, restart)
 }
 
 #[tauri::command]
@@ -727,28 +745,51 @@ pub async fn pick_java_executable() -> LResult<Option<String>> {
 #[tauri::command]
 pub fn open_instance_folder(state: State<'_, AppState>, instance_id: String, subfolder: Option<String>) -> LResult<()> {
     let inst = crate::instance::get_instance(&state, &instance_id)?;
-    let base = state.instance_dir(&inst.slug);
-    let mut path = base.clone();
-    if let Some(sub) = subfolder {
-        let sub_path = std::path::Path::new(&sub);
-        if sub_path.is_absolute()
-            || sub_path
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))
-        {
-            return Err(LauncherError::Message("Invalid subfolder path.".to_string()));
+    let slug = crate::config::validate_single_segment(&inst.slug, "instance slug")?;
+    let instances_root = state.instances_dir();
+    std::fs::create_dir_all(&instances_root)?;
+    let canon_root = std::fs::canonicalize(&instances_root)?;
+    let base = instances_root.join(slug);
+    if let Ok(meta) = std::fs::symlink_metadata(&base) {
+        if meta.file_type().is_symlink() {
+            return Err(LauncherError::Message("Access denied for symlinked instance path.".to_string()));
         }
-        path = path.join(sub_path);
+    }
+    std::fs::create_dir_all(&base)?;
+    let canon_base = std::fs::canonicalize(&base)?;
+    if !canon_base.starts_with(&canon_root) {
+        return Err(LauncherError::Message("Access denied for instance path.".to_string()));
+    }
+    let path = if let Some(sub) = subfolder {
+        let trimmed = sub.trim();
+        if trimmed.is_empty() {
+            canon_base.clone()
+        } else {
+            crate::config::safe_rel_join(&canon_base, trimmed)?
+        }
+    } else {
+        canon_base.clone()
+    };
+    if let Ok(meta) = std::fs::symlink_metadata(&path) {
+        if meta.file_type().is_symlink() {
+            return Err(LauncherError::Message("Access denied for symlinked subfolder.".to_string()));
+        }
     }
     std::fs::create_dir_all(&path)?;
-    crate::config::open_path_in_os(&path)
+    let canon_path = std::fs::canonicalize(&path)?;
+    if !canon_path.starts_with(&canon_base) {
+        return Err(LauncherError::Message("Access denied for instance path.".to_string()));
+    }
+    crate::config::open_path_in_os(&canon_path)
 }
 
 #[tauri::command]
 pub fn open_external_url(url: String) -> LResult<()> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| LauncherError::Message("Invalid external URL.".to_string()))?;
+    if !matches!(parsed.scheme(), "https" | "http") {
         return Err(LauncherError::Message("Only http and https URLs are allowed.".to_string()));
     }
-    crate::config::open_url_in_os(trimmed)
+    crate::config::open_url_in_os(parsed.as_str())
 }

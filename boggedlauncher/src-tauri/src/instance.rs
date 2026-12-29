@@ -1,4 +1,7 @@
-use crate::config::{folder_size, unique_slug, AppState};
+use crate::config::{
+    folder_size, is_safe_image_data_url, unique_slug, validate_java_executable,
+    validate_single_segment, validate_version_id, AppState,
+};
 use crate::error::{LResult, LauncherError};
 use crate::models::{
     InstalledMod, InstanceConfig, LoaderType, PackItem, ScreenshotItem, WorldItem,
@@ -22,6 +25,14 @@ pub fn create_instance(
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err(LauncherError::Message("Instance name cannot be empty.".to_string()));
+    }
+    if loader != LoaderType::Bedrock {
+        validate_version_id(&minecraft_version)?;
+    }
+    if let Some(ref lv) = loader_version {
+        if !lv.trim().is_empty() {
+            validate_version_id(lv)?;
+        }
     }
     let slug = unique_slug(&state.instances_dir(), trimmed);
     let inst_dir = state.instance_dir(&slug);
@@ -70,17 +81,46 @@ pub fn create_instance(
     Ok(inst)
 }
 
-pub fn update_instance(state: &AppState, updated: InstanceConfig) -> LResult<InstanceConfig> {
-    let mut store = state.store.lock();
-    let idx = store
-        .instances
-        .iter()
-        .position(|i| i.id == updated.id)
-        .ok_or_else(|| LauncherError::Message("Instance not found.".to_string()))?;
-    store.instances[idx] = updated.clone();
-    drop(store);
+pub fn update_instance(state: &AppState, mut updated: InstanceConfig) -> LResult<InstanceConfig> {
+    if updated.loader != LoaderType::Bedrock {
+        validate_version_id(&updated.minecraft_version)?;
+    }
+    if let Some(ref lv) = updated.loader_version {
+        if !lv.trim().is_empty() {
+            validate_version_id(lv)?;
+        }
+    }
+    if let Some(ref jp) = updated.java_path {
+        if !jp.trim().is_empty() {
+            validate_java_executable(jp)?;
+        }
+    }
+
+    let saved = {
+        let mut store = state.store.lock();
+        let idx = store
+            .instances
+            .iter()
+            .position(|i| i.id == updated.id)
+            .ok_or_else(|| LauncherError::Message("Instance not found.".to_string()))?;
+        let existing = &store.instances[idx];
+        // Preserve server-owned fields so IPC cannot redirect slug to arbitrary disk paths.
+        updated.slug = existing.slug.clone();
+        updated.created_at = existing.created_at;
+        updated.play_time_secs = existing.play_time_secs;
+        updated.mod_origins = existing.mod_origins.clone();
+        if let Some(ref icon) = updated.custom_icon_path {
+            if !is_safe_image_data_url(icon) && updated.custom_icon_path != existing.custom_icon_path {
+                return Err(LauncherError::Message(
+                    "Invalid custom icon format.".to_string(),
+                ));
+            }
+        }
+        store.instances[idx] = updated.clone();
+        updated
+    };
     state.save_store()?;
-    Ok(updated)
+    Ok(saved)
 }
 
 pub fn duplicate_instance(state: &AppState, instance_id: &str) -> LResult<InstanceConfig> {
@@ -117,9 +157,14 @@ pub fn delete_instance(state: &AppState, instance_id: &str) -> LResult<Option<St
         (item, store.active_instance_id.clone())
     };
     if let Some(inst) = removed.0 {
+        let instances_root = state.instances_dir();
         let dir = state.instance_dir(&inst.slug);
         if dir.exists() {
-            let _ = fs::remove_dir_all(dir);
+            if let (Ok(canon_root), Ok(canon_dir)) = (fs::canonicalize(&instances_root), fs::canonicalize(&dir)) {
+                if canon_dir.starts_with(&canon_root) && canon_dir != canon_root {
+                    let _ = fs::remove_dir_all(canon_dir);
+                }
+            }
         }
     }
     state.save_store()?;
@@ -180,29 +225,47 @@ pub fn list_installed_mods(state: &AppState, instance_id: &str) -> LResult<Vec<I
 }
 
 pub fn toggle_mod(state: &AppState, instance_id: &str, filename: &str) -> LResult<bool> {
+    let safe_name = validate_single_segment(filename, "mod filename")?;
+    if !safe_name.ends_with(".jar") && !safe_name.ends_with(".jar.disabled") {
+        return Err(LauncherError::Message("Invalid mod filename.".to_string()));
+    }
     let inst = get_instance(state, instance_id)?;
     let mods_dir = state.instance_dir(&inst.slug).join("mods");
-    let src = mods_dir.join(filename);
+    let src = mods_dir.join(safe_name);
     if !src.exists() {
         return Err(LauncherError::Message("Mod file not found.".to_string()));
     }
-    let (dst, now_enabled) = if filename.ends_with(".disabled") {
-        (mods_dir.join(filename.trim_end_matches(".disabled")), true)
+    let canon_mods = fs::canonicalize(&mods_dir)?;
+    let canon_src = fs::canonicalize(&src)?;
+    if !canon_src.starts_with(&canon_mods) || !canon_src.is_file() {
+        return Err(LauncherError::Message("Invalid mod file path.".to_string()));
+    }
+    let (dst, now_enabled) = if safe_name.ends_with(".disabled") {
+        (mods_dir.join(safe_name.trim_end_matches(".disabled")), true)
     } else {
-        (mods_dir.join(format!("{filename}.disabled")), false)
+        (mods_dir.join(format!("{safe_name}.disabled")), false)
     };
-    fs::rename(src, dst)?;
+    fs::rename(canon_src, dst)?;
     Ok(now_enabled)
 }
 
 pub fn delete_mod(state: &AppState, instance_id: &str, filename: &str) -> LResult<()> {
+    let safe_name = validate_single_segment(filename, "mod filename")?;
+    if !safe_name.ends_with(".jar") && !safe_name.ends_with(".jar.disabled") {
+        return Err(LauncherError::Message("Invalid mod filename.".to_string()));
+    }
     let inst = get_instance(state, instance_id)?;
     let mods_dir = state.instance_dir(&inst.slug).join("mods");
-    let target = mods_dir.join(filename);
+    let target = mods_dir.join(safe_name);
     if target.exists() {
-        fs::remove_file(target)?;
+        let canon_mods = fs::canonicalize(&mods_dir)?;
+        let canon_target = fs::canonicalize(&target)?;
+        if !canon_target.starts_with(&canon_mods) || !canon_target.is_file() {
+            return Err(LauncherError::Message("Invalid mod file path.".to_string()));
+        }
+        fs::remove_file(canon_target)?;
     }
-    let clean = filename.trim_end_matches(".disabled").to_string();
+    let clean = safe_name.trim_end_matches(".disabled").to_string();
     {
         let mut store = state.store.lock();
         if let Some(i) = store.instances.iter_mut().find(|i| i.id == instance_id) {
@@ -251,7 +314,6 @@ pub fn list_worlds(state: &AppState, instance_id: &str) -> LResult<Vec<WorldItem
         let icon_path = p.join("icon.png");
         let icon_data_url = if icon_path.is_file() {
             fs::read(&icon_path).ok().map(|bytes| {
-                use base64::Engine;
                 let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
                 format!("data:image/png;base64,{b64}")
             })
@@ -270,10 +332,17 @@ pub fn list_worlds(state: &AppState, instance_id: &str) -> LResult<Vec<WorldItem
 }
 
 pub fn delete_world(state: &AppState, instance_id: &str, folder: &str) -> LResult<()> {
+    let safe_folder = validate_single_segment(folder, "world folder name")?;
     let inst = get_instance(state, instance_id)?;
-    let target = state.instance_dir(&inst.slug).join("saves").join(folder);
+    let saves_dir = state.instance_dir(&inst.slug).join("saves");
+    let target = saves_dir.join(safe_folder);
     if target.exists() && target.is_dir() {
-        fs::remove_dir_all(target)?;
+        let canon_saves = fs::canonicalize(&saves_dir)?;
+        let canon_target = fs::canonicalize(&target)?;
+        if !canon_target.starts_with(&canon_saves) || canon_target == canon_saves {
+            return Err(LauncherError::Message("Invalid world folder path.".to_string()));
+        }
+        fs::remove_dir_all(canon_target)?;
     }
     Ok(())
 }
@@ -357,10 +426,13 @@ pub fn copy_dir_all(src: &Path, dst: &Path) -> LResult<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)?.flatten() {
         let ty = entry.file_type()?;
+        if ty.is_symlink() {
+            continue;
+        }
         let target = dst.join(entry.file_name());
         if ty.is_dir() {
             copy_dir_all(&entry.path(), &target)?;
-        } else {
+        } else if ty.is_file() {
             fs::copy(entry.path(), target)?;
         }
     }

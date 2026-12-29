@@ -1,7 +1,7 @@
 import { invoke } from "../../api.js";
 import { ICONS } from "../../icons.js";
 import { appState, activeInstance, saveModMetaCache, appActions } from "../../core/state.js";
-import { t, esc, fmtSize, toast } from "../../core/utils.js";
+import { t, esc, fmtSize, toast, safeImgUrl } from "../../core/utils.js";
 import { instanceState } from "./state.js";
 import { discoverState } from "../discover/state.js";
 
@@ -73,8 +73,9 @@ export function renderInstalledModsRows(shown, remaining) {
     </div>
     ${shown.map((m) => {
     const meta = (m.projectId && appState.modMetaCache[m.projectId]) || appState.modMetaCache[`${curInstId}:${m.filename}`] || null;
-    const iconHtml = meta?.iconUrl
-      ? `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`
+    const safeIcon = safeImgUrl(meta?.iconUrl);
+    const iconHtml = safeIcon
+      ? `<img src="${esc(safeIcon)}" alt="" loading="lazy">`
       : ICONS.puzzle;
     const titleText = meta?.title
       ? ((m.projectId && m.displayName === m.projectId) || !m.projectId ? meta.title : m.displayName)
@@ -119,8 +120,9 @@ export function renderPacksRows(shown, remaining) {
     ${shown.map((p) => {
     const packKey = `${p.kind}:${p.filename}`;
     const meta = appState.modMetaCache[`${curInstId}:pack:${packKey}`] || null;
-    const iconHtml = meta?.iconUrl
-      ? `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`
+    const safeIcon = safeImgUrl(meta?.iconUrl);
+    const iconHtml = safeIcon
+      ? `<img src="${esc(safeIcon)}" alt="" loading="lazy">`
       : (p.kind === "shaderpack" ? ICONS.sparkles : ICONS.box);
     const titleText = meta?.title || p.filename;
     const subText = meta?.projectId ? "Modrinth" : packKindLabel(p.kind);
@@ -367,13 +369,14 @@ export async function fetchInstalledModIcons() {
       if (!Array.isArray(items)) continue;
       for (const proj of items) {
         if (!proj?.id) continue;
+        const safeIcon = safeImgUrl(proj.icon_url);
         appState.modMetaCache[proj.id] = {
           projectId: proj.id,
-          iconUrl: proj.icon_url || "",
+          iconUrl: safeIcon,
           title: proj.title || ""
         };
-        if (proj.icon_url && iconByPid.has(proj.id)) {
-          const imgHtml = `<img src="${esc(proj.icon_url)}" alt="" loading="lazy">`;
+        if (safeIcon && iconByPid.has(proj.id)) {
+          const imgHtml = `<img src="${esc(safeIcon)}" alt="" loading="lazy">`;
           for (const el of iconByPid.get(proj.id)) el.innerHTML = imgHtml;
         }
         if (proj.title && titleByPid.has(proj.id)) {
@@ -401,7 +404,8 @@ export async function fetchInstalledModIcons() {
         if (!meta) continue;
         appState.modMetaCache[`${instId}:${fname}`] = meta;
         const iconEl = iconByFile.get(fname);
-        if (meta.iconUrl && iconEl) iconEl.innerHTML = `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`;
+        const safeMetaIcon = safeImgUrl(meta.iconUrl);
+        if (safeMetaIcon && iconEl) iconEl.innerHTML = `<img src="${esc(safeMetaIcon)}" alt="" loading="lazy">`;
         const titleEl = titleByFile.get(fname);
         if (meta.title && titleEl) titleEl.textContent = meta.title;
         const subEl = subByFile.get(fname);
@@ -441,7 +445,7 @@ export async function fetchInstalledPackIcons() {
     });
     if (mySeq !== packIconFetchSeq || activeInstance()?.id !== instId) return;
 
-    const hashToKeys = {};
+    const hashToKeys = Object.create(null);
     const hashes = [];
     for (const packKey of missingKeys) {
       const h = shaMap[packKey];
@@ -454,7 +458,7 @@ export async function fetchInstalledPackIcons() {
 
     const projectIds = [];
     const seenPid = new Set();
-    const keyToPid = {};
+    const keyToPid = Object.create(null);
 
     if (hashes.length > 0) {
       const maps = await batchResolveModrinthHashes(hashes);
@@ -489,7 +493,7 @@ export async function fetchInstalledPackIcons() {
           if (!proj?.id) continue;
           appState.modMetaCache[proj.id] = {
             projectId: proj.id,
-            iconUrl: proj.icon_url || "",
+            iconUrl: safeImgUrl(proj.icon_url),
             title: proj.title || ""
           };
         }
@@ -513,7 +517,8 @@ export async function fetchInstalledPackIcons() {
         if (!meta) continue;
         appState.modMetaCache[`${instId}:pack:${packKey}`] = meta;
         const iconEl = iconByKey.get(packKey);
-        if (meta.iconUrl && iconEl) iconEl.innerHTML = `<img src="${esc(meta.iconUrl)}" alt="" loading="lazy">`;
+        const safeMetaIcon = safeImgUrl(meta.iconUrl);
+        if (safeMetaIcon && iconEl) iconEl.innerHTML = `<img src="${esc(safeMetaIcon)}" alt="" loading="lazy">`;
         const titleEl = titleByKey.get(packKey);
         if (meta.title && titleEl) titleEl.textContent = meta.title;
         const subEl = subByKey.get(packKey);

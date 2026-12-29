@@ -1,4 +1,6 @@
-use crate::config::{apply_no_window, AppState};
+use crate::config::{
+    apply_no_window, safe_rel_join, validate_single_segment, validate_url_with_hosts, AppState,
+};
 use crate::error::{LResult, LauncherError};
 use crate::models::{JavaRuntimeStatus, ProgressEvent};
 use crate::mojang::{download_batch, DownloadTask};
@@ -7,6 +9,21 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 
 const JAVA_MANIFEST_URL: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
+const ALLOWED_MOJANG_HOSTS: &[&str] = &["launchermeta.mojang.com", "piston-meta.mojang.com"];
+
+fn validate_java_component(component: &str) -> LResult<&str> {
+    let seg = validate_single_segment(component.trim(), "Java runtime component")?;
+    if seg.len() > 48
+        || !seg
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err(LauncherError::Message(format!(
+            "Unsupported Java runtime component: {component}"
+        )));
+    }
+    Ok(seg)
+}
 
 fn platform_key() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -92,7 +109,10 @@ pub async fn ensure_java_runtime(
     major_version: u32,
     instance_id: Option<String>,
 ) -> LResult<PathBuf> {
-    let target_dir = state.runtimes_dir().join(component);
+    // Validate component strictly as a safe Mojang runtime identifier (blocks path traversal
+    // while supporting snapshot and future Mojang runtime components such as java-runtime-gamma-snapshot).
+    let safe_component = validate_java_component(component)?;
+    let target_dir = state.runtimes_dir().join(safe_component);
     if let Some(existing) = java_executable_in_dir(&target_dir) {
         return Ok(existing);
     }
@@ -102,7 +122,7 @@ pub async fn ensure_java_runtime(
         ProgressEvent {
             instance_id: instance_id.clone(),
             stage: "java".to_string(),
-            label: format!("Downloading Java {major_version} ({component})..."),
+            label: format!("Downloading Java {major_version} ({safe_component})..."),
             current: 0,
             total: 100,
             percent: 5.0,
@@ -121,17 +141,24 @@ pub async fn ensure_java_runtime(
         .get(plat)
         .ok_or_else(|| LauncherError::Message(format!("No Java manifest found for this platform: {plat}")))?;
     let entry_arr = plat_obj
-        .get(component)
+        .get(safe_component)
         .and_then(|v| v.as_array())
         .or_else(|| plat_obj.get(component_for_major(major_version)).and_then(|v| v.as_array()))
-        .ok_or_else(|| LauncherError::Message(format!("Java package not found: {component}")))?;
+        .ok_or_else(|| LauncherError::Message(format!("Java package not found: {safe_component}")))?;
     let manifest_url = entry_arr
         .first()
         .and_then(|e| e.pointer("/manifest/url"))
         .and_then(|v| v.as_str())
         .ok_or_else(|| LauncherError::Message("Could not get Java download URL.".to_string()))?;
+    let parsed_manifest_url = validate_url_with_hosts(manifest_url, ALLOWED_MOJANG_HOSTS)?;
 
-    let files_json: serde_json::Value = state.http.get(manifest_url).send().await?.json().await?;
+    let files_json: serde_json::Value = state
+        .http
+        .get(parsed_manifest_url)
+        .send()
+        .await?
+        .json()
+        .await?;
     let files_map = files_json
         .get("files")
         .and_then(|v| v.as_object())
@@ -142,7 +169,7 @@ pub async fn ensure_java_runtime(
 
     for (rel, info) in files_map {
         let kind = info.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let dest = target_dir.join(rel);
+        let dest = safe_rel_join(&target_dir, rel)?;
         if kind == "directory" {
             fs::create_dir_all(&dest)?;
         } else if kind == "file" {

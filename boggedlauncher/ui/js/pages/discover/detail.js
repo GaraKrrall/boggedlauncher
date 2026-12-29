@@ -2,7 +2,7 @@ import { invoke } from "../../api.js";
 import { ICONS, loaderIcon } from "../../icons.js";
 import { renderMarkdown } from "../../markdown.js";
 import { appState, activeInstance, appActions } from "../../core/state.js";
-import { t, esc, fmtDate, fmtCountCompact, toast, openExternalUrl } from "../../core/utils.js";
+import { t, esc, fmtDate, fmtCountCompact, toast, openExternalUrl, safeImgUrl } from "../../core/utils.js";
 import { openModalSimple } from "../../core/modal.js";
 import { discoverState } from "./state.js";
 import { mrCatLabel, mrProjectUrl, mrInstalledProjectIds } from "./helpers.js";
@@ -110,12 +110,16 @@ export function renderProjectDetailPage() {
       if (!gallery.length) return `<div class="mr-empty">${t("noGallery")}</div>`;
       return `
         <div class="mpd-gallery-grid">
-          ${gallery.map((g) => `
-            <div class="mpd-gallery-card" data-mpd-img="${esc(g.url)}" data-mpd-cap="${esc(g.title || "")}">
-              <img src="${esc(g.url)}" alt="${esc(g.title || title)}" loading="lazy">
+          ${gallery.map((g) => {
+        const imgSrc = safeImgUrl(g.url);
+        if (!imgSrc) return "";
+        return `
+            <div class="mpd-gallery-card" data-mpd-img="${esc(imgSrc)}" data-mpd-cap="${esc(g.title || "")}">
+              <img src="${esc(imgSrc)}" alt="${esc(g.title || title)}" loading="lazy">
               ${g.title ? `<div class="mpd-gallery-cap">${esc(g.title)}</div>` : ""}
             </div>
-          `).join("")}
+          `;
+      }).join("")}
         </div>
       `;
     }
@@ -141,7 +145,7 @@ export function renderProjectDetailPage() {
 
         <div class="mpd-header">
           <div class="mpd-header-left">
-            <div class="mpd-icon">${iconUrl ? `<img src="${esc(iconUrl)}" alt="${esc(title)}">` : ICONS.puzzle}</div>
+            <div class="mpd-icon">${safeImgUrl(iconUrl) ? `<img src="${esc(safeImgUrl(iconUrl))}" alt="${esc(title)}">` : ICONS.puzzle}</div>
             <div style="min-width:0;">
               <h1 class="mpd-title">${esc(title)}</h1>
               <p class="mpd-summary">${esc(desc)}</p>
@@ -180,7 +184,12 @@ export function renderProjectDetailPage() {
           ${loaders.length ? `
             <div class="mpd-side-sub" style="margin-top:6px;">${t("platforms")}</div>
             <div class="mpd-chip-row">
-              ${loaders.map((ld) => `<span class="mr-tag loader-${ld}" style="font-size:11px;height:22px;">${loaderIcon(ld)}<span>${ld === "neoforge" ? "NeoForge" : ld.charAt(0).toUpperCase() + ld.slice(1)}</span></span>`).join("")}
+              ${loaders.map((ld) => {
+        const raw = String(ld ?? "");
+        const cls = raw.replace(/[^a-z0-9_-]/gi, "");
+        const label = raw === "neoforge" ? "NeoForge" : raw.charAt(0).toUpperCase() + raw.slice(1);
+        return `<span class="mr-tag loader-${cls}" style="font-size:11px;height:22px;">${loaderIcon(raw)}<span>${esc(label)}</span></span>`;
+      }).join("")}
             </div>
           ` : ""}
           <div class="mpd-side-sub" style="margin-top:6px;">${t("supportedEnvs")}</div>
@@ -212,15 +221,18 @@ export function renderProjectDetailPage() {
         <div class="mpd-side-block">
           <div class="mpd-side-title">${t("creators")}</div>
           ${s.detailTeam.length > 0
-      ? s.detailTeam.slice(0, 6).map((m) => `
+      ? s.detailTeam.slice(0, 6).map((m) => {
+        const avatarSrc = safeImgUrl(m.user?.avatar_url);
+        return `
               <div class="mpd-creator">
-                ${m.user?.avatar_url ? `<img src="${esc(m.user.avatar_url)}" alt="">` : `<div style="width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:center;">${ICONS.user}</div>`}
+                ${avatarSrc ? `<img src="${esc(avatarSrc)}" alt="">` : `<div style="width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:center;">${ICONS.user}</div>`}
                 <div>
                   <div class="mpd-creator-name">${esc(m.user?.username || hit.author)}</div>
                   <div class="mpd-creator-role">${esc(m.role || t("ownerRole"))}</div>
                 </div>
               </div>
-            `).join("")
+            `;
+      }).join("")
       : `<div class="mpd-creator"><div class="mpd-creator-name">${esc(hit.author)}</div></div>`}
         </div>
       </aside>
@@ -257,13 +269,15 @@ export function bindProjectDetailEvents() {
 
   document.querySelectorAll("[data-mpd-img]").forEach((el) => {
     el.addEventListener("click", () => {
+      const imgSrc = safeImgUrl(el.dataset.mpdImg);
+      if (!imgSrc) return;
       openModalSimple(`
         <div style="padding:16px;">
           <div class="card-head">
             <span class="card-title">${esc(el.dataset.mpdCap || hit.title)}</span>
             <button type="button" class="icon-btn-sm" id="modal-close-btn">${ICONS.close}</button>
           </div>
-          <img src="${esc(el.dataset.mpdImg)}" style="width:100%;border-radius:10px;display:block;">
+          <img src="${esc(imgSrc)}" style="width:100%;border-radius:10px;display:block;">
         </div>
       `, 820);
     });

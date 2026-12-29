@@ -104,10 +104,18 @@ function saveToLocalStorageWithEviction(cache) {
   }
 }
 
+function safeMergeCache(target, source) {
+  if (!source || typeof source !== "object") return;
+  for (const k of Object.keys(source)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    target[k] = source[k];
+  }
+}
+
 export async function loadModMetaCache(targetCache) {
   const stored = await idbGet(META_KEY);
   if (stored && typeof stored === "object") {
-    Object.assign(targetCache, stored);
+    safeMergeCache(targetCache, stored);
     pruneCacheInPlace(targetCache);
     return;
   }
@@ -116,7 +124,7 @@ export async function loadModMetaCache(targetCache) {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
-        Object.assign(targetCache, parsed);
+        safeMergeCache(targetCache, parsed);
         pruneCacheInPlace(targetCache);
         const migrated = await idbSet(META_KEY, targetCache);
         if (migrated) localStorage.removeItem(LEGACY_LS_KEY);

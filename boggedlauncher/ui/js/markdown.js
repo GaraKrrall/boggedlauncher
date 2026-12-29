@@ -1,3 +1,6 @@
+const MAX_MARKDOWN_CHARS = 200000;
+const MAX_BLOCKQUOTE_DEPTH = 8;
+
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -7,8 +10,27 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-function isSafeUrl(url) {
-  return /^https?:\/\/[^\s"'<>]+$/i.test(url);
+function isSafeUrl(url, httpsOnly = false) {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  if (/[\x00-\x1f\x7f\s"'<>\\]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return false;
+    if (httpsOnly) return parsed.protocol === "https:";
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeEscapedUrl(escapedUrl) {
+  // Reject URLs that originally contained quotes or angle brackets before escapeHtml().
+  if (/&(?:quot|#39|lt|gt);/i.test(escapedUrl)) return null;
+  const raw = escapedUrl.replace(/&amp;/g, "&");
+  if (!isSafeUrl(raw, false)) return null;
+  return escapeHtml(raw);
 }
 
 function formatEmphasis(text) {
@@ -37,31 +59,44 @@ function renderInline(raw) {
   );
 
   s = s.replace(/\[!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)\]\((https?:\/\/[^\s)]+)\)/g, (full, alt, imgUrl, href) => {
-    if (!isSafeUrl(imgUrl) || !isSafeUrl(href)) return full;
-    return stash(`<a href="#" class="md-link" data-ext-url="${href}"><img src="${imgUrl}" alt="${escapeHtml(alt)}" loading="lazy" style="max-height:42px;vertical-align:middle;margin:2px;"></a>`);
+    if (!isSafeUrl(imgUrl, true) || !isSafeUrl(href, false)) return full;
+    const safeImg = escapeHtml(imgUrl);
+    const safeHref = escapeHtml(href);
+    return stash(`<a href="#" class="md-link" data-ext-url="${safeHref}"><img src="${safeImg}" alt="${escapeHtml(alt)}" loading="lazy" style="max-height:42px;vertical-align:middle;margin:2px;"></a>`);
   });
 
   s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (full, alt, imgUrl) => {
-    if (!isSafeUrl(imgUrl)) return full;
-    return stash(`<img src="${imgUrl}" alt="${escapeHtml(alt)}" loading="lazy" style="max-width:100%;border-radius:8px;">`);
+    if (!isSafeUrl(imgUrl, true)) return full;
+    const safeImg = escapeHtml(imgUrl);
+    return stash(`<img src="${safeImg}" alt="${escapeHtml(alt)}" loading="lazy" style="max-width:100%;border-radius:8px;">`);
   });
 
   s = s.replace(/<img\s+[^>]*src=["'](https?:\/\/[^"']+)["'][^>]*\/?>/gi, (full, imgUrl) => {
-    if (!isSafeUrl(imgUrl)) return "";
+    if (!isSafeUrl(imgUrl, true)) return "";
+    const safeImg = escapeHtml(imgUrl);
     const altMatch = full.match(/alt=["']([^"']*)["']/i);
     const alt = altMatch ? escapeHtml(altMatch[1]) : "";
-    return stash(`<img src="${imgUrl}" alt="${alt}" loading="lazy" style="max-width:100%;border-radius:8px;vertical-align:middle;">`);
+    return stash(`<img src="${safeImg}" alt="${alt}" loading="lazy" style="max-width:100%;border-radius:8px;vertical-align:middle;">`);
   });
 
   s = s.replace(/<a\s+[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (full, href, inner) => {
-    if (!isSafeUrl(href)) return inner;
-    const cleaned = inner.replace(/<[^>]+>/g, (t) => t.startsWith("\u0000") ? t : "");
-    return stash(`<a href="#" class="md-link" data-ext-url="${href}" title="${href}">${cleaned}</a>`);
+    if (!isSafeUrl(href, false)) return escapeHtml(inner.replace(/<[^>]+>/g, ""));
+    // Strip closed tags AND escape remaining text so unclosed tags cannot inject HTML while stashed tokens survive.
+    const cleaned = escapeHtml(inner.replace(/<[^>]+>/g, ""));
+    const safeHref = escapeHtml(href);
+    return stash(`<a href="#" class="md-link" data-ext-url="${safeHref}" title="${safeHref}">${cleaned}</a>`);
   });
 
   s = s.replace(/<br\s*\/?>/gi, () => stash("<br>"));
-  s = s.replace(/<(?:b|strong)(?:\s[^>]*)?>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner) => stash(`<strong>${inner}</strong>`));
-  s = s.replace(/<(?:i|em)(?:\s[^>]*)?>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner) => stash(`<em>${inner}</em>`));
+  // Escape inner content inside inline formatting tags (two passes support nested <b><i>...</i></b> safely).
+  for (let pass = 0; pass < 2; pass++) {
+    s = s.replace(/<(?:i|em)(?:\s[^>]*)?>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner) =>
+      stash(`<em>${escapeHtml(inner)}</em>`)
+    );
+    s = s.replace(/<(?:b|strong)(?:\s[^>]*)?>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner) =>
+      stash(`<strong>${escapeHtml(inner)}</strong>`)
+    );
+  }
   s = s.replace(/<code(?:\s[^>]*)?>([\s\S]*?)<\/code>/gi, (_, inner) => stash(`<code class="md-code">${escapeHtml(inner)}</code>`));
   s = s.replace(/<!--[\s\S]*?-->/g, "");
   s = s.replace(/<\/?(?:center|div|span|p|details|summary|picture|source|table|thead|tbody|tr|th|td|ul|ol|li|sup|sub|small|kbd|hr|h[1-6]|a)(?:\s[^>]*)?>/gi, "");
@@ -69,20 +104,22 @@ function renderInline(raw) {
   s = escapeHtml(s);
 
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (full, label, url) => {
-    if (!isSafeUrl(url)) return full;
+    const safeUrl = sanitizeEscapedUrl(url);
+    if (!safeUrl) return full;
     return stash(
-      `<a href="#" class="md-link" data-ext-url="${url}" title="${url}">${formatEmphasis(label)}</a>`
+      `<a href="#" class="md-link" data-ext-url="${safeUrl}" title="${safeUrl}">${formatEmphasis(label)}</a>`
     );
   });
 
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>)]+)/g, (full, lead, rawUrl) => {
     const trimmed = rawUrl.replace(/[.,;:!?]+$/, "");
     const trail = rawUrl.slice(trimmed.length);
-    if (!isSafeUrl(trimmed)) return full;
+    const safeUrl = sanitizeEscapedUrl(trimmed);
+    if (!safeUrl) return full;
     return (
       lead +
       stash(
-        `<a href="#" class="md-link" data-ext-url="${trimmed}" title="${trimmed}">${trimmed}</a>`
+        `<a href="#" class="md-link" data-ext-url="${safeUrl}" title="${safeUrl}">${safeUrl}</a>`
       ) +
       trail
     );
@@ -97,12 +134,14 @@ function renderInline(raw) {
   return s;
 }
 
-export function renderMarkdown(input) {
-  const src = String(input ?? "")
+export function renderMarkdown(input, depth = 0) {
+  const capped = String(input ?? "").slice(0, MAX_MARKDOWN_CHARS);
+  const src = capped
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<a\s+[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>\s*([\s\S]*?)\s*<\/a>/gi, (_, href, inner) => {
+      if (!isSafeUrl(href, false)) return inner.replace(/\n+/g, " ").trim();
       const compact = inner.replace(/\n+/g, " ").trim();
       return `<a href="${href}">${compact}</a>`;
     })
@@ -169,7 +208,11 @@ export function renderMarkdown(input) {
         quoteLines.push(lines[i].replace(/^>\s?/, ""));
         i++;
       }
-      out.push(`<blockquote class="md-quote">${renderMarkdown(quoteLines.join("\n"))}</blockquote>`);
+      if (depth >= MAX_BLOCKQUOTE_DEPTH) {
+        out.push(`<blockquote class="md-quote"><p class="md-p">${renderInline(quoteLines.join(" "))}</p></blockquote>`);
+      } else {
+        out.push(`<blockquote class="md-quote">${renderMarkdown(quoteLines.join("\n"), depth + 1)}</blockquote>`);
+      }
       continue;
     }
 
