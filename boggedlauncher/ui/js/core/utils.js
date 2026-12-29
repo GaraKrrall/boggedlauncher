@@ -33,6 +33,38 @@ export function esc(str) {
     .replace(/'/g, "&#39;");
 }
 
+export function isSafeExternalUrl(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s || /[\s"'<>\\\u0000-\u001f]/.test(s)) return false;
+  try {
+    const u = new URL(s);
+    return (u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
+export function safeImgUrl(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  if (/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(s)) {
+    return s;
+  }
+  if (/^assets\/[A-Za-z0-9._/-]+\.(?:png|jpe?g|webp|svg)$/i.test(s) && !s.includes("..")) {
+    return s;
+  }
+  if (/[\s"'<>\\\u0000-\u001f]/.test(s)) return "";
+  try {
+    const u = new URL(s);
+    if (u.protocol === "https:" && !u.username && !u.password) {
+      return u.href;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
 export function fmtSize(bytes) {
   if (!bytes || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB"];
@@ -124,16 +156,17 @@ export function applyAccent() {
 }
 
 export function instanceIconHtml(inst) {
-  if (inst?.customIconPath) {
-    return `<img class="inst-custom-img" src="${esc(inst.customIconPath)}" alt="${esc(inst.name)}">`;
+  const safeIcon = safeImgUrl(inst?.customIconPath);
+  if (safeIcon) {
+    return `<img class="inst-custom-img" src="${esc(safeIcon)}" alt="${esc(inst.name)}">`;
   }
   return loaderIcon(inst?.loader);
 }
 
 export async function openExternalUrl(url) {
-  if (!url) return;
+  if (!isSafeExternalUrl(url)) return;
   try {
-    await invoke("open_external_url", { url });
+    await invoke("open_external_url", { url: String(url).trim() });
   } catch (err) {
     console.error("[openExternalUrl]", err);
     toast(String(err), "error");

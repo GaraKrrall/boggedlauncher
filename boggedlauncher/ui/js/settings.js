@@ -198,8 +198,8 @@ export function renderSettingsPage(ctx) {
   const updAvailable = Boolean(updateInfo?.updateAvailable);
   const ghRepoClean = String(draft.githubRepo || "").trim();
   const ghBaseUrl = /^[\w.-]+\/[\w.-]+$/.test(ghRepoClean)
-    ? `[https://github.com/$](https://github.com/$){ghRepoClean}`
-    : "[https://github.com/GaraKrrall/boggedlauncher](https://github.com/GaraKrrall/boggedlauncher)";
+    ? `https://github.com/${ghRepoClean}`
+    : "https://github.com/GaraKrrall/boggedlauncher";
 
   return `
     <div class="settings-shell">
@@ -1151,8 +1151,8 @@ export function bindSettingsEvents(ctx) {
     draft.githubRepo = e.target.value;
     const clean = draft.githubRepo.trim();
     const url = /^[\w.-]+\/[\w.-]+$/.test(clean)
-      ? `[https://github.com/$](https://github.com/$){clean}`
-      : "[https://github.com/GaraKrrall/boggedlauncher](https://github.com/GaraKrrall/boggedlauncher)";
+      ? `https://github.com/${clean}`
+      : "https://github.com/GaraKrrall/boggedlauncher";
     const ghBtn = document.getElementById("btn-set-open-gh");
     const relBtn = document.getElementById("btn-set-open-rel");
     if (ghBtn) ghBtn.dataset.extUrl = url;

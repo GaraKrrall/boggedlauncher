@@ -1,3 +1,6 @@
+const MAX_MD_INPUT_CHARS = 200_000;
+const MAX_BLOCKQUOTE_DEPTH = 6;
+
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -7,8 +10,48 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-function isSafeUrl(url) {
-  return /^https?:\/\/[^\s"'<>]+$/i.test(url);
+function decodeBasicEntities(str) {
+  return String(str ?? "")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+function parseSafeUrl(raw, { httpsOnly = false } = {}) {
+  const cleaned = decodeBasicEntities(String(raw ?? "").trim());
+  if (!cleaned || /[\s"'<>\\\u0000-\u001f]/.test(cleaned)) return null;
+  try {
+    const parsed = new URL(cleaned);
+    if (httpsOnly) {
+      if (parsed.protocol !== "https:") return null;
+    } else if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    if (parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+function escapeKeepingTokens(str) {
+  return String(str ?? "")
+    .split(/(\u0000T\d+\u0000)/g)
+    .map((part) => (/^\u0000T\d+\u0000$/.test(part) ? part : escapeHtml(part)))
+    .join("");
+}
+
+function stripRawTagsKeepingTokens(str) {
+  return String(str ?? "")
+    .split(/(\u0000T\d+\u0000)/g)
+    .map((part) => {
+      if (/^\u0000T\d+\u0000$/.test(part)) return part;
+      const withoutTags = part.replace(/<[^>]*>/g, "");
+      return escapeHtml(withoutTags);
+    })
+    .join("");
 }
 
 function formatEmphasis(text) {
@@ -36,53 +79,77 @@ function renderInline(raw) {
     stash(`<code class="md-code">${escapeHtml(code)}</code>`)
   );
 
-  s = s.replace(/\[!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)\]\((https?:\/\/[^\s)]+)\)/g, (full, alt, imgUrl, href) => {
-    if (!isSafeUrl(imgUrl) || !isSafeUrl(href)) return full;
-    return stash(`<a href="#" class="md-link" data-ext-url="${href}"><img src="${imgUrl}" alt="${escapeHtml(alt)}" loading="lazy" style="max-height:42px;vertical-align:middle;margin:2px;"></a>`);
+  s = s.replace(/\[!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)\]\((https?:\/\/[^\s)]+)\)/g, (full, alt, imgRaw, hrefRaw) => {
+    const imgUrl = parseSafeUrl(imgRaw, { httpsOnly: true });
+    const href = parseSafeUrl(hrefRaw, { httpsOnly: false });
+    if (!imgUrl || !href) return full;
+    const escHref = escapeHtml(href);
+    const escImg = escapeHtml(imgUrl);
+    return stash(
+      `<a href="#" class="md-link" data-ext-url="${escHref}" title="${escHref}"><img src="${escImg}" alt="${escapeHtml(alt)}" loading="lazy" style="max-height:42px;vertical-align:middle;margin:2px;"></a>`
+    );
   });
 
-  s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (full, alt, imgUrl) => {
-    if (!isSafeUrl(imgUrl)) return full;
-    return stash(`<img src="${imgUrl}" alt="${escapeHtml(alt)}" loading="lazy" style="max-width:100%;border-radius:8px;">`);
+  s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (full, alt, imgRaw) => {
+    const imgUrl = parseSafeUrl(imgRaw, { httpsOnly: true });
+    if (!imgUrl) return full;
+    return stash(
+      `<img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(alt)}" loading="lazy" style="max-width:100%;border-radius:8px;">`
+    );
   });
 
-  s = s.replace(/<img\s+[^>]*src=["'](https?:\/\/[^"']+)["'][^>]*\/?>/gi, (full, imgUrl) => {
-    if (!isSafeUrl(imgUrl)) return "";
+  s = s.replace(/<img\s+[^>]*src=["'](https?:\/\/[^"']+)["'][^>]*\/?>/gi, (full, imgRaw) => {
+    const imgUrl = parseSafeUrl(imgRaw, { httpsOnly: true });
+    if (!imgUrl) return "";
     const altMatch = full.match(/alt=["']([^"']*)["']/i);
     const alt = altMatch ? escapeHtml(altMatch[1]) : "";
-    return stash(`<img src="${imgUrl}" alt="${alt}" loading="lazy" style="max-width:100%;border-radius:8px;vertical-align:middle;">`);
+    return stash(
+      `<img src="${escapeHtml(imgUrl)}" alt="${alt}" loading="lazy" style="max-width:100%;border-radius:8px;vertical-align:middle;">`
+    );
   });
 
-  s = s.replace(/<a\s+[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (full, href, inner) => {
-    if (!isSafeUrl(href)) return inner;
-    const cleaned = inner.replace(/<[^>]+>/g, (t) => t.startsWith("\u0000") ? t : "");
-    return stash(`<a href="#" class="md-link" data-ext-url="${href}" title="${href}">${cleaned}</a>`);
+  s = s.replace(/<a\s+[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, hrefRaw, inner) => {
+    const href = parseSafeUrl(hrefRaw, { httpsOnly: false });
+    const cleaned = stripRawTagsKeepingTokens(inner);
+    if (!href) return cleaned;
+    const escHref = escapeHtml(href);
+    return stash(`<a href="#" class="md-link" data-ext-url="${escHref}" title="${escHref}">${cleaned}</a>`);
   });
 
   s = s.replace(/<br\s*\/?>/gi, () => stash("<br>"));
-  s = s.replace(/<(?:b|strong)(?:\s[^>]*)?>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner) => stash(`<strong>${inner}</strong>`));
-  s = s.replace(/<(?:i|em)(?:\s[^>]*)?>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner) => stash(`<em>${inner}</em>`));
-  s = s.replace(/<code(?:\s[^>]*)?>([\s\S]*?)<\/code>/gi, (_, inner) => stash(`<code class="md-code">${escapeHtml(inner)}</code>`));
+  s = s.replace(/<code(?:\s[^>]*)?>([\s\S]*?)<\/code>/gi, (_, inner) =>
+    stash(`<code class="md-code">${escapeHtml(inner)}</code>`)
+  );
+  s = s.replace(/<(?:b|strong)(?:\s[^>]*)?>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner) =>
+    stash(`<strong>${stripRawTagsKeepingTokens(inner)}</strong>`)
+  );
+  s = s.replace(/<(?:i|em)(?:\s[^>]*)?>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner) =>
+    stash(`<em>${stripRawTagsKeepingTokens(inner)}</em>`)
+  );
   s = s.replace(/<!--[\s\S]*?-->/g, "");
   s = s.replace(/<\/?(?:center|div|span|p|details|summary|picture|source|table|thead|tbody|tr|th|td|ul|ol|li|sup|sub|small|kbd|hr|h[1-6]|a)(?:\s[^>]*)?>/gi, "");
 
-  s = escapeHtml(s);
+  s = escapeKeepingTokens(s);
 
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (full, label, url) => {
-    if (!isSafeUrl(url)) return full;
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (full, label, rawUrl) => {
+    const url = parseSafeUrl(rawUrl, { httpsOnly: false });
+    if (!url) return full;
+    const escUrl = escapeHtml(url);
     return stash(
-      `<a href="#" class="md-link" data-ext-url="${url}" title="${url}">${formatEmphasis(label)}</a>`
+      `<a href="#" class="md-link" data-ext-url="${escUrl}" title="${escUrl}">${formatEmphasis(label)}</a>`
     );
   });
 
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>)]+)/g, (full, lead, rawUrl) => {
     const trimmed = rawUrl.replace(/[.,;:!?]+$/, "");
     const trail = rawUrl.slice(trimmed.length);
-    if (!isSafeUrl(trimmed)) return full;
+    const url = parseSafeUrl(trimmed, { httpsOnly: false });
+    if (!url) return full;
+    const escUrl = escapeHtml(url);
     return (
       lead +
       stash(
-        `<a href="#" class="md-link" data-ext-url="${trimmed}" title="${trimmed}">${trimmed}</a>`
+        `<a href="#" class="md-link" data-ext-url="${escUrl}" title="${escUrl}">${escUrl}</a>`
       ) +
       trail
     );
@@ -97,14 +164,16 @@ function renderInline(raw) {
   return s;
 }
 
-export function renderMarkdown(input) {
-  const src = String(input ?? "")
+function renderMarkdownInternal(input, depth) {
+  const limited = String(input ?? "").slice(0, MAX_MD_INPUT_CHARS);
+  const src = limited
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<a\s+[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>\s*([\s\S]*?)\s*<\/a>/gi, (_, href, inner) => {
       const compact = inner.replace(/\n+/g, " ").trim();
-      return `<a href="${href}">${compact}</a>`;
+      const safeHref = parseSafeUrl(href, { httpsOnly: false });
+      return safeHref ? `<a href="${escapeHtml(safeHref)}">${compact}</a>` : compact;
     })
     .replace(/<h([1-6])(?:\s[^>]*)?>([\s\S]*?)<\/h\1>/gi, (_, lvl, inner) => {
       const hashes = "#".repeat(Number(lvl) || 2);
@@ -169,7 +238,11 @@ export function renderMarkdown(input) {
         quoteLines.push(lines[i].replace(/^>\s?/, ""));
         i++;
       }
-      out.push(`<blockquote class="md-quote">${renderMarkdown(quoteLines.join("\n"))}</blockquote>`);
+      if (depth < MAX_BLOCKQUOTE_DEPTH) {
+        out.push(`<blockquote class="md-quote">${renderMarkdownInternal(quoteLines.join("\n"), depth + 1)}</blockquote>`);
+      } else {
+        out.push(`<blockquote class="md-quote"><p class="md-p">${quoteLines.map((l) => renderInline(l)).join("<br>")}</p></blockquote>`);
+      }
       continue;
     }
 
@@ -187,7 +260,8 @@ export function renderMarkdown(input) {
           const checked = task[1].toLowerCase() === "x";
           items.push(
             `<li class="md-task${nested ? " md-nested" : ""}${checked ? " checked" : ""}">` +
-              `<span class="md-check" aria-hidden="true">${checked ? "✓" : ""}</span>` + `<span>${renderInline(task[2])}</span>` +
+              `<span class="md-check" aria-hidden="true">${checked ? "✓" : ""}</span>` +
+              `<span>${renderInline(task[2])}</span>` +
             `</li>`
           );
         } else {
@@ -233,4 +307,8 @@ export function renderMarkdown(input) {
   }
 
   return out.join("");
+}
+
+export function renderMarkdown(input) {
+  return renderMarkdownInternal(input, 0);
 }

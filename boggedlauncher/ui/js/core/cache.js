@@ -104,10 +104,30 @@ function saveToLocalStorageWithEviction(cache) {
   }
 }
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function copySafeEntries(target, source) {
+  for (const [k, v] of Object.entries(source)) {
+    if (FORBIDDEN_KEYS.has(k)) continue;
+    if (v && typeof v === "object") {
+      target[k] = v;
+    }
+  }
+}
+
+function toPlainCache(cache) {
+  const plain = {};
+  for (const k of Object.keys(cache)) {
+    if (FORBIDDEN_KEYS.has(k)) continue;
+    plain[k] = cache[k];
+  }
+  return plain;
+}
+
 export async function loadModMetaCache(targetCache) {
   const stored = await idbGet(META_KEY);
   if (stored && typeof stored === "object") {
-    Object.assign(targetCache, stored);
+    copySafeEntries(targetCache, stored);
     pruneCacheInPlace(targetCache);
     return;
   }
@@ -116,9 +136,9 @@ export async function loadModMetaCache(targetCache) {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
-        Object.assign(targetCache, parsed);
+        copySafeEntries(targetCache, parsed);
         pruneCacheInPlace(targetCache);
-        const migrated = await idbSet(META_KEY, targetCache);
+        const migrated = await idbSet(META_KEY, toPlainCache(targetCache));
         if (migrated) localStorage.removeItem(LEGACY_LS_KEY);
       }
     }
@@ -134,7 +154,8 @@ export function scheduleSaveModMetaCache(cache) {
   flushTimer = setTimeout(async () => {
     flushTimer = null;
     pruneCacheInPlace(cache);
-    const ok = await idbSet(META_KEY, cache);
+    const plain = toPlainCache(cache);
+    const ok = await idbSet(META_KEY, plain);
     if (!ok) {
       saveToLocalStorageWithEviction(cache);
     }

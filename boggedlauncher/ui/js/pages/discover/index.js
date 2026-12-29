@@ -1,7 +1,7 @@
 import { invoke } from "../../api.js";
 import { ICONS, loaderIcon } from "../../icons.js";
 import { appState, activeInstance, appActions } from "../../core/state.js";
-import { t, esc, fmtCountCompact, fmtCountInt, fmtRelativeTime, toast, openExternalUrl } from "../../core/utils.js";
+import { t, esc, fmtCountCompact, fmtCountInt, fmtRelativeTime, toast, openExternalUrl, safeImgUrl } from "../../core/utils.js";
 import { discoverState } from "./state.js";
 import { startTask, completeTask, failTask } from "../../services/tasks.js";
 import {
@@ -123,10 +123,11 @@ export function renderModrinthPage() {
           const extraCount = Math.max(0, regularCats.length - shownCats.length + cats.filter((c) => loaderKeys.includes(c) && c !== primaryLoader).length);
           const relTime = fmtRelativeTime(h.dateModified);
 
+          const safeIcon = safeImgUrl(h.iconUrl);
           return `
                     <article class="mr-card" data-mr-card="${esc(h.projectId)}">
                       <div class="mr-card-icon">
-                        ${h.iconUrl ? `<img src="${esc(h.iconUrl)}" alt="${esc(h.title)}" loading="lazy">` : ICONS.puzzle}
+                        ${safeIcon ? `<img src="${esc(safeIcon)}" alt="${esc(h.title)}" loading="lazy">` : ICONS.puzzle}
                       </div>
                       <div class="mr-card-body">
                         <div class="mr-card-title-row">

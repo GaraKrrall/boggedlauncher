@@ -9,7 +9,7 @@ export const appState = {
   mcVersions: [],
   versionsLoaded: false,
   javaRuntimes: [],
-  modMetaCache: {}
+  modMetaCache: Object.create(null)
 };
 
 export const runtimeState = {
