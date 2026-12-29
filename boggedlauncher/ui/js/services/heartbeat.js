@@ -23,8 +23,7 @@ function isTelemetryEnabled() {
 function sendPing() {
   if (!isTelemetryEnabled()) return;
   const payload = JSON.stringify({
-    id: getSessionId(),
-    v: appState.system?.appVersion || "26.1.3"
+    id: getSessionId()
   });
   fetch(PING_URL, {
     method: "POST",

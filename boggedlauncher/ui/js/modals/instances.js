@@ -1,7 +1,7 @@
 import { invoke } from "../api.js";
 import { ICONS, loaderIcon } from "../icons.js";
 import { appState, activeAccount, appActions } from "../core/state.js";
-import { t, esc, fmtDate, fmtSize, toast } from "../core/utils.js";
+import { t, esc, fmtDate, fmtSize, toast, safeImgUrl } from "../core/utils.js";
 import { openModalSimple, closeModal } from "../core/modal.js";
 import { startTask, completeTask, failTask } from "../services/tasks.js";
 
@@ -300,7 +300,7 @@ export function openEditInstanceModal(inst) {
     <form id="edit-inst-form" style="padding:22px;">
       <div class="card-head"><span class="card-title">${t("instanceSettings")}</span><button type="button" class="icon-btn-sm" id="modal-close-btn">${ICONS.close}</button></div>
       <div class="edit-icon-row">
-        <div class="edit-icon-preview" id="ei-icon-preview">${pendingIcon ? `<img class="inst-custom-img" src="${esc(pendingIcon)}" alt="">` : loaderIcon(inst.loader)}</div>
+        <div class="edit-icon-preview" id="ei-icon-preview">${safeImgUrl(pendingIcon) ? `<img class="inst-custom-img" src="${esc(safeImgUrl(pendingIcon))}" alt="">` : loaderIcon(inst.loader)}</div>
         <div style="display:flex;flex-direction:column;gap:6px;">
           <span class="field-label" style="margin:0;">${t("instanceIconLabel")}</span>
           <div style="display:flex;gap:8px;">
@@ -325,10 +325,11 @@ export function openEditInstanceModal(inst) {
   document.getElementById("ei-pick-icon")?.addEventListener("click", async () => {
     try {
       const dataUrl = await invoke("pick_instance_icon", { instanceId: inst.id });
-      if (dataUrl) {
-        pendingIcon = dataUrl;
+      const safeUrl = safeImgUrl(dataUrl);
+      if (safeUrl) {
+        pendingIcon = safeUrl;
         const prev = document.getElementById("ei-icon-preview");
-        if (prev) prev.innerHTML = `<img class="inst-custom-img" src="${esc(dataUrl)}" alt="">`;
+        if (prev) prev.innerHTML = `<img class="inst-custom-img" src="${esc(safeUrl)}" alt="">`;
         await appActions.refreshBootstrap();
         toast(t("iconUpdatedToast"), "success");
       }

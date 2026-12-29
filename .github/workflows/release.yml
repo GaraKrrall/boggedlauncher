@@ -7,18 +7,17 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-windows:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: ./boggedlauncher
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -31,19 +30,49 @@ jobs:
       - name: Cache Rust dependencies
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: boggedlauncher/src-tauri
+          workspaces: boggedlauncher
 
       - name: Install frontend dependencies
         run: npm ci
 
       - name: Install Tauri CLI
+        working-directory: ./boggedlauncher
         run: cargo install tauri-cli --version "^2" --locked
 
+      - name: Verify Microsoft OAuth Client ID secret
+        shell: pwsh
+        env:
+          MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
+          BOGGED_MS_CLIENT_ID: ${{ secrets.BOGGED_MS_CLIENT_ID }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:MS_CLIENT_ID) -and [string]::IsNullOrWhiteSpace($env:BOGGED_MS_CLIENT_ID)) {
+            Write-Error "MS_CLIENT_ID repository secret is not configured."
+            exit 1
+          }
+
       - name: Build Tauri app
+        working-directory: ./boggedlauncher
         env:
           MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
           BOGGED_MS_CLIENT_ID: ${{ secrets.BOGGED_MS_CLIENT_ID }}
         run: cargo tauri build
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $files = @()
+          $files += Get-ChildItem -Path "boggedlauncher/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue
+          $files += Get-ChildItem -Path "boggedlauncher/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue
+          $files += Get-ChildItem -Path "boggedlauncher/target/release/bogged-launcher.exe" -ErrorAction SilentlyContinue
+          if ($files.Count -eq 0) {
+            Write-Error "No release artifacts found to hash."
+            exit 1
+          }
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash -Algorithm SHA256 -Path $f.FullName).Hash.ToLowerInvariant()
+            "$h  $($f.Name)"
+          }
+          $lines | Set-Content -Path "boggedlauncher/target/release/SHA256SUMS.txt" -Encoding ASCII
 
       - name: Upload built executable as artifact
         id: upload-artifact
@@ -51,7 +80,8 @@ jobs:
         with:
           name: bogged-launcher-windows-unsigned
           path: |
-            **/target/release/bundle/nsis/*.exe
-            **/target/release/bundle/msi/*.msi
-            **/target/release/*.exe
-          if-no-files-found: warn
+            boggedlauncher/target/release/bundle/nsis/*.exe
+            boggedlauncher/target/release/bundle/msi/*.msi
+            boggedlauncher/target/release/bogged-launcher.exe
+            boggedlauncher/target/release/SHA256SUMS.txt
+          if-no-files-found: error

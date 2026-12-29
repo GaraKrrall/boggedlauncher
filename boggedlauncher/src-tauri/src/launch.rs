@@ -142,13 +142,21 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
         #[cfg(windows)]
         {
             emit_stage(app, instance_id, "prepare", "Checking Minecraft Bedrock...", 30.0);
-            let check = std::process::Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    "(Get-AppxPackage -Name 'Microsoft.MinecraftUWP' -ErrorAction SilentlyContinue).PackageFamilyName",
-                ])
-                .output();
+            let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+            let ps_exe = PathBuf::from(sys_root)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe");
+            let mut ps_cmd = std::process::Command::new(ps_exe);
+            ps_cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-AppxPackage -Name 'Microsoft.MinecraftUWP' -ErrorAction SilentlyContinue).PackageFamilyName",
+            ]);
+            crate::config::apply_no_window(&mut ps_cmd);
+            let check = ps_cmd.output();
             let installed = check
                 .ok()
                 .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())

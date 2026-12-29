@@ -1,7 +1,7 @@
 import { invoke } from "../api.js";
 import { ICONS } from "../icons.js";
 import { appState, appActions } from "../core/state.js";
-import { t, esc } from "../core/utils.js";
+import { t, esc, safeImgUrl } from "../core/utils.js";
 import { openModalSimple } from "../core/modal.js";
 
 export const screenshotsState = {
@@ -85,11 +85,15 @@ export function renderScreenshotsPage() {
                   </button>
                   ${collapsed ? "" : `
                     <div class="ss-grid">
-                      ${items.map((s) => `
-                        <button type="button" class="ss-card" data-ss-open="${esc(s.dataUrl)}" data-ss-name="${esc(s.filename)} · ${esc(s.instanceName)}">
-                          <img src="${esc(s.dataUrl)}" alt="${esc(s.filename)}" loading="lazy">
+                      ${items.map((s) => {
+          const safeUrl = safeImgUrl(s.dataUrl);
+          if (!safeUrl) return "";
+          return `
+                        <button type="button" class="ss-card" data-ss-open="${esc(safeUrl)}" data-ss-name="${esc(s.filename)} · ${esc(s.instanceName)}">
+                          <img src="${esc(safeUrl)}" alt="${esc(s.filename)}" loading="lazy">
                         </button>
-                      `).join("")}
+                      `;
+        }).join("")}
                     </div>
                   `}
                 </div>

@@ -192,7 +192,13 @@ pub fn delete_instance(state: State<'_, AppState>, instance_id: String) -> LResu
 
 #[tauri::command]
 pub fn set_active_instance(state: State<'_, AppState>, instance_id: String) -> LResult<()> {
-    state.store.lock().active_instance_id = Some(instance_id);
+    {
+        let mut store = state.store.lock();
+        if !store.instances.iter().any(|i| i.id == instance_id) {
+            return Err(LauncherError::Message("Instance not found.".to_string()));
+        }
+        store.active_instance_id = Some(instance_id);
+    }
     state.save_store()
 }
 

@@ -8,7 +8,7 @@ import {
   highlightUnsavedBar
 } from "../settings.js";
 import { appState, activeAccount, activeInstance, appActions } from "../core/state.js";
-import { t, esc, toast, instanceIconHtml, openInstanceFolder } from "../core/utils.js";
+import { t, esc, toast, instanceIconHtml, openInstanceFolder, safeImgUrl } from "../core/utils.js";
 import { discoverState } from "./discover/state.js";
 import { updaterState } from "../services/updater.js";
 import { syncHeartbeat } from "../services/heartbeat.js";
@@ -75,8 +75,9 @@ export function renderSidebar() {
     `;
   }).join("");
 
-  const avatarHtml = acc?.avatarDataUrl
-    ? `<img src="${esc(acc.avatarDataUrl)}" alt="${esc(acc.username)}">`
+  const safeAvatar = safeImgUrl(acc?.avatarDataUrl);
+  const avatarHtml = safeAvatar
+    ? `<img src="${esc(safeAvatar)}" alt="${esc(acc.username)}">`
     : ICONS.user;
 
   return `
