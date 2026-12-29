@@ -1,4 +1,4 @@
-use crate::config::{apply_no_window_tokio, AppState};
+use crate::config::{apply_no_window_tokio, validate_version_id, AppState};
 use crate::error::{LResult, LauncherError};
 use crate::models::{LoaderType, LoaderVersionItem, ProgressEvent};
 use crate::mojang::download_file_verified;
@@ -7,15 +7,46 @@ use std::fs;
 use std::path::Path;
 use tauri::{AppHandle, Emitter};
 
+async fn fetch_maven_sha1_sidecar(client: &reqwest::Client, jar_url: &str) -> LResult<String> {
+    let sha_url = format!("{jar_url}.sha1");
+    let res = client.get(&sha_url).send().await?;
+    if !res.status().is_success() {
+        return Err(LauncherError::Message(format!(
+            "Failed to fetch installer checksum ({sha_url}): HTTP {}",
+            res.status()
+        )));
+    }
+    let text = res.text().await?;
+    let token = text
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if token.len() != 40 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(LauncherError::Message(
+            "Invalid SHA-1 sidecar returned by Maven repository.".to_string(),
+        ));
+    }
+    Ok(token)
+}
+
 pub async fn fetch_loader_versions(
     state: &AppState,
     loader: &LoaderType,
     mc_version: &str,
 ) -> LResult<Vec<LoaderVersionItem>> {
+    if matches!(loader, LoaderType::Vanilla | LoaderType::Bedrock) {
+        return Ok(Vec::new());
+    }
+    let safe_mc = validate_version_id(mc_version)?;
     match loader {
         LoaderType::Vanilla | LoaderType::Bedrock => Ok(Vec::new()),
         LoaderType::Fabric => {
-            let url = format!("https://meta.fabricmc.net/v2/versions/loader/{mc_version}");
+            let url = format!(
+                "https://meta.fabricmc.net/v2/versions/loader/{}",
+                urlencoding::encode(safe_mc)
+            );
             let arr: Vec<serde_json::Value> = state.http.get(&url).send().await?.json().await?;
             Ok(arr
                 .into_iter()
@@ -29,7 +60,10 @@ pub async fn fetch_loader_versions(
                 .collect())
         }
         LoaderType::Quilt => {
-            let url = format!("https://meta.quiltmc.org/v3/versions/loader/{mc_version}");
+            let url = format!(
+                "https://meta.quiltmc.org/v3/versions/loader/{}",
+                urlencoding::encode(safe_mc)
+            );
             let arr: Vec<serde_json::Value> = state.http.get(&url).send().await?.json().await?;
             Ok(arr
                 .into_iter()
@@ -105,8 +139,9 @@ pub async fn resolve_and_install_loader(
     if *loader == LoaderType::Vanilla || *loader == LoaderType::Bedrock {
         return Ok(None);
     }
+    let mc_version = validate_version_id(mc_version)?;
 
-    let chosen_ver = match loader_version {
+    let chosen_ver_raw = match loader_version {
         Some(v) if !v.trim().is_empty() => v.to_string(),
         _ => {
             let list = fetch_loader_versions(state, loader, mc_version).await?;
@@ -123,6 +158,7 @@ pub async fn resolve_and_install_loader(
                 })?
         }
     };
+    let chosen_ver = validate_version_id(&chosen_ver_raw)?.to_string();
 
     let _ = app.emit(
         "launch-progress",
@@ -197,7 +233,8 @@ pub async fn resolve_and_install_loader(
                 .data_dir()
                 .join("cache")
                 .join(format!("neoforge-{chosen_ver}-installer.jar"));
-            download_file_verified(&state.http, &installer_url, &installer_path, None).await?;
+            let expected_sha1 = fetch_maven_sha1_sidecar(&state.http, &installer_url).await?;
+            download_file_verified(&state.http, &installer_url, &installer_path, Some(&expected_sha1)).await?;
             run_java_installer(java_exe, &installer_path, &state.mc_root()).await?;
             let raw = fs::read_to_string(&profile_path).map_err(|_| {
                 LauncherError::Message(
@@ -227,7 +264,8 @@ pub async fn resolve_and_install_loader(
                 .data_dir()
                 .join("cache")
                 .join(format!("forge-{full_ver}-installer.jar"));
-            download_file_verified(&state.http, &installer_url, &installer_path, None).await?;
+            let expected_sha1 = fetch_maven_sha1_sidecar(&state.http, &installer_url).await?;
+            download_file_verified(&state.http, &installer_url, &installer_path, Some(&expected_sha1)).await?;
             run_java_installer(java_exe, &installer_path, &state.mc_root()).await?;
             let found = find_forge_profile(&versions_root, mc_version, short_forge)
                 .or_else(|| {

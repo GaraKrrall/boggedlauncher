@@ -1,4 +1,7 @@
-use crate::config::{apply_no_window_tokio, AppState, APP_VERSION};
+use crate::config::{
+    apply_no_window_tokio, safe_rel_join, validate_https_host, validate_java_executable,
+    validate_single_segment, AppState, APP_VERSION,
+};
 use crate::error::{LResult, LauncherError};
 use crate::java::{component_for_major, detect_system_java, ensure_java_runtime};
 use crate::loaders::resolve_and_install_loader;
@@ -9,14 +12,17 @@ use crate::mojang::{
 };
 use crate::sync;
 use chrono::{Local, Utc};
+use regex::{Captures, Regex};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::Notify;
+
+static VAR_RE: OnceLock<Regex> = OnceLock::new();
 
 fn emit_stage(app: &AppHandle, instance_id: &str, stage: &str, label: &str, percent: f64) {
     let _ = app.emit(
@@ -190,14 +196,14 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
 
     if settings.global_sync_enabled && inst.sync_settings {
         match sync::pull_shared_into_instance(state, &inst.slug, inst.sync_servers) {
-            Ok(n) if n > 0 => emit_log(app, state, instance_id, "INFO", format!("Ortak ayarlardan {n} anahtar senkronize edildi.")),
+            Ok(n) if n > 0 => emit_log(app, state, instance_id, "INFO", format!("Synced {n} keys from shared settings.")),
             Ok(_) => {}
             Err(e) => emit_log(app, state, instance_id, "WARN", format!("Settings sync skipped: {e}")),
         }
     }
 
     emit_stage(app, instance_id, "files", "Preparing game version...", 5.0);
-    emit_log(app, state, instance_id, "INFO", format!("Minecraft {} ({}) hazirlaniyor...", inst.minecraft_version, inst.loader.display_name()));
+    emit_log(app, state, instance_id, "INFO", format!("Preparing Minecraft {} ({})...", inst.minecraft_version, inst.loader.display_name()));
 
     let vanilla_json = fetch_version_json(state, &inst.minecraft_version).await?;
     let required_java_major = vanilla_json
@@ -210,15 +216,18 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
         .unwrap_or_else(|| component_for_major(required_java_major));
 
     let java_exe: PathBuf = if let Some(custom) = inst.java_path.as_deref().filter(|s| !s.trim().is_empty()) {
-        PathBuf::from(custom)
+        validate_java_executable(custom)?
     } else if !settings.java_path.trim().is_empty() && !settings.auto_java {
-        PathBuf::from(settings.java_path.trim())
+        validate_java_executable(settings.java_path.trim())?
     } else if settings.auto_java {
         emit_stage(app, instance_id, "java", &format!("Checking Java {required_java_major}..."), 18.0);
         emit_log(app, state, instance_id, "INFO", format!("Checking Java {required_java_major} ({required_java_comp})..."));
         ensure_java_runtime(app, state, required_java_comp, required_java_major, Some(instance_id.to_string())).await?
     } else {
-        PathBuf::from(detect_system_java().ok_or_else(|| LauncherError::Message("Java not found. Enable automatic Java management in Settings.".to_string()))?)
+        let sys_java = detect_system_java().ok_or_else(|| {
+            LauncherError::Message("Java not found. Enable automatic Java management in Settings.".to_string())
+        })?;
+        validate_java_executable(&sys_java)?
     };
 
     let loader_json = resolve_and_install_loader(
@@ -276,7 +285,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
             let sha1 = artifact.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string());
             let size = artifact.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
             if !rel_path.is_empty() && !url.is_empty() {
-                let full_path = libraries_dir.join(rel_path);
+                let full_path = safe_rel_join(&libraries_dir, rel_path)?;
                 download_tasks.push(DownloadTask {
                     url: url.to_string(),
                     path: full_path.clone(),
@@ -295,7 +304,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
                     .and_then(|v| v.as_str())
                     .unwrap_or("https://libraries.minecraft.net/");
                 let url = format!("{}{}", base_url.trim_end_matches('/'), format!("/{rel_path}"));
-                let full_path = libraries_dir.join(&rel_path);
+                let full_path = safe_rel_join(&libraries_dir, &rel_path)?;
                 let sha1 = lib.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string());
                 if !full_path.exists() {
                     download_tasks.push(DownloadTask {
@@ -320,7 +329,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
                 let sha1 = cls.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string());
                 let size = cls.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
                 if !rel_path.is_empty() && !url.is_empty() {
-                    let full_path = libraries_dir.join(rel_path);
+                    let full_path = safe_rel_join(&libraries_dir, rel_path)?;
                     download_tasks.push(DownloadTask {
                         url: url.to_string(),
                         path: full_path.clone(),
@@ -341,7 +350,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
         settings.concurrent_downloads,
         Some(instance_id.to_string()),
         "files",
-        "Kutuphaneler indiriliyor",
+        "Downloading libraries",
     )
     .await?;
 
@@ -352,10 +361,11 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
     }
 
     let assets_root = mc_root.join("assets");
-    let asset_index_id = vanilla_json
+    let asset_index_id_raw = vanilla_json
         .pointer("/assetIndex/id")
         .and_then(|v| v.as_str())
         .unwrap_or("legacy");
+    let asset_index_id = validate_single_segment(asset_index_id_raw)?;
     if let Some(asset_info) = vanilla_json.get("assetIndex") {
         let idx_url = asset_info.get("url").and_then(|v| v.as_str()).unwrap_or("");
         let idx_sha1 = asset_info.get("sha1").and_then(|v| v.as_str());
@@ -368,7 +378,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
         if let Some(objs) = idx_json.get("objects").and_then(|v| v.as_object()) {
             for (_name, obj) in objs {
                 let hash = obj.get("hash").and_then(|v| v.as_str()).unwrap_or("");
-                if hash.len() < 2 {
+                if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                     continue;
                 }
                 let size = obj.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -392,7 +402,7 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
             settings.concurrent_downloads,
             Some(instance_id.to_string()),
             "sounds",
-            "Assetler indiriliyor",
+            "Downloading assets",
         )
         .await?;
     }
@@ -412,6 +422,14 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
         .or_else(|| vanilla_json.get("mainClass").and_then(|v| v.as_str()))
         .unwrap_or("net.minecraft.client.main.Main")
         .to_string();
+    if main_class.is_empty()
+        || main_class.starts_with('-')
+        || !main_class
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '$'))
+    {
+        return Err(LauncherError::Message("Invalid Minecraft mainClass in version manifest.".to_string()));
+    }
 
     let min_ram = inst.min_ram_mb.unwrap_or(settings.min_ram_mb).min(inst.ram_mb.unwrap_or(settings.max_ram_mb));
     let max_ram = inst.ram_mb.unwrap_or(settings.max_ram_mb);
@@ -460,6 +478,10 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
         format!("-Xmx{max_ram}M"),
     ];
     for token in extra_jvm.split_whitespace() {
+        let lower = token.to_ascii_lowercase();
+        if lower.contains("onerror") || lower.contains("onoutofmemoryerror") {
+            continue;
+        }
         jvm_args.push(token.to_string());
     }
 
@@ -477,13 +499,23 @@ async fn run_launch_pipeline(app: &AppHandle, state: &AppState, instance_id: &st
     }
 
     if let Some(log_file) = vanilla_json.pointer("/logging/client/file") {
-        let id = log_file.get("id").and_then(|v| v.as_str()).unwrap_or("log4j2.xml");
+        let id_raw = log_file.get("id").and_then(|v| v.as_str()).unwrap_or("log4j2.xml");
         let url = log_file.get("url").and_then(|v| v.as_str()).unwrap_or("");
         let sha1 = log_file.get("sha1").and_then(|v| v.as_str());
-        let dest = mc_root.join("logging").join(id);
-        if !url.is_empty() && download_file_verified(&state.http, url, &dest, sha1).await.is_ok() {
-            if let Some(arg) = vanilla_json.pointer("/logging/client/argument").and_then(|v| v.as_str()) {
-                jvm_args.push(arg.replace("${path}", &dest.to_string_lossy()));
+        if let (Ok(safe_id), Ok(_)) = (
+            validate_single_segment(id_raw),
+            validate_https_host(url, &["launcher.mojang.com", "piston-data.mojang.com"]),
+        ) {
+            let dest = mc_root.join("logging").join(safe_id);
+            if download_file_verified(&state.http, url, &dest, sha1).await.is_ok() {
+                if let Some(arg) = vanilla_json.pointer("/logging/client/argument").and_then(|v| v.as_str()) {
+                    if arg.starts_with("-Dlog4j")
+                        && arg.contains("${path}")
+                        && !arg.chars().any(|c| c.is_whitespace() || c.is_control())
+                    {
+                        jvm_args.push(arg.replace("${path}", &dest.to_string_lossy()));
+                    }
+                }
             }
         }
     }
@@ -655,12 +687,10 @@ fn append_modern_args(out: &mut Vec<String>, arr: &[serde_json::Value], vars: &H
 }
 
 fn substitute_vars(input: &str, vars: &HashMap<&str, String>) -> String {
-    let mut out = input.to_string();
-    for (k, v) in vars {
-        let token = format!("${{{k}}}");
-        if out.contains(&token) {
-            out = out.replace(&token, v);
-        }
-    }
-    out
+    let re = VAR_RE.get_or_init(|| Regex::new(r"\$\{([A-Za-z0-9_]+)\}").expect("valid regex"));
+    re.replace_all(input, |caps: &Captures<'_>| {
+        let key = &caps[1];
+        vars.get(key).cloned().unwrap_or_else(|| caps[0].to_string())
+    })
+    .into_owned()
 }

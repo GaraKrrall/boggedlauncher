@@ -1,10 +1,21 @@
-use crate::config::AppState;
+use crate::config::{validate_single_segment, AppState};
 use crate::error::{LResult, LauncherError};
 use crate::models::{SyncCategories, SyncStatus};
 use chrono::Utc;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+fn ensure_not_symlink(path: &Path) -> LResult<()> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(LauncherError::Message(
+                "Refusing to access symlinked settings file.".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
 
 fn shared_options_path(state: &AppState) -> PathBuf {
     state.shared_dir().join("options.txt")
@@ -129,6 +140,9 @@ fn category_enabled(cat: &str, cfg: &SyncCategories) -> bool {
 }
 
 fn read_options_file(path: &Path) -> BTreeMap<String, String> {
+    if ensure_not_symlink(path).is_err() {
+        return BTreeMap::new();
+    }
     fs::read_to_string(path)
         .map(|s| parse_options(&s))
         .unwrap_or_default()
@@ -147,14 +161,18 @@ fn read_sync_timestamp(state: &AppState) -> Option<i64> {
 }
 
 pub fn pull_shared_into_instance(state: &AppState, instance_slug: &str, sync_servers: bool) -> LResult<usize> {
+    let safe_slug = validate_single_segment(instance_slug)?;
     let settings = state.settings.lock().clone();
     if !settings.global_sync_enabled {
         return Ok(0);
     }
     let shared_path = shared_options_path(state);
-    let inst_dir = state.instance_dir(instance_slug);
+    let inst_dir = state.instance_dir(safe_slug);
+    ensure_not_symlink(&inst_dir)?;
     fs::create_dir_all(&inst_dir)?;
     let inst_path = inst_dir.join("options.txt");
+    ensure_not_symlink(&shared_path)?;
+    ensure_not_symlink(&inst_path)?;
     let mut updated = 0usize;
 
     if shared_path.exists() {
@@ -173,9 +191,12 @@ pub fn pull_shared_into_instance(state: &AppState, instance_slug: &str, sync_ser
         }
     }
 
-    if (settings.sync_servers_global || sync_servers) && shared_servers_path(state).exists() {
+    let shared_servers = shared_servers_path(state);
+    if (settings.sync_servers_global || sync_servers) && shared_servers.exists() {
         let dest = inst_dir.join("servers.dat");
-        fs::copy(shared_servers_path(state), dest)?;
+        ensure_not_symlink(&shared_servers)?;
+        ensure_not_symlink(&dest)?;
+        fs::copy(&shared_servers, dest)?;
     }
 
     if updated > 0 {
@@ -185,14 +206,18 @@ pub fn pull_shared_into_instance(state: &AppState, instance_slug: &str, sync_ser
 }
 
 pub fn push_instance_to_shared(state: &AppState, instance_slug: &str, sync_servers: bool) -> LResult<usize> {
+    let safe_slug = validate_single_segment(instance_slug)?;
     let settings = state.settings.lock().clone();
-    let inst_dir = state.instance_dir(instance_slug);
+    let inst_dir = state.instance_dir(safe_slug);
+    ensure_not_symlink(&inst_dir)?;
     let inst_path = inst_dir.join("options.txt");
     if !inst_path.exists() {
         return Ok(0);
     }
+    ensure_not_symlink(&inst_path)?;
     fs::create_dir_all(state.shared_dir())?;
     let shared_path = shared_options_path(state);
+    ensure_not_symlink(&shared_path)?;
     let source = read_options_file(&inst_path);
     let mut shared = read_options_file(&shared_path);
     let mut updated = 0usize;
@@ -209,8 +234,12 @@ pub fn push_instance_to_shared(state: &AppState, instance_slug: &str, sync_serve
         record_sync_timestamp(state);
     }
 
-    if (settings.sync_servers_global || sync_servers) && inst_dir.join("servers.dat").exists() {
-        fs::copy(inst_dir.join("servers.dat"), shared_servers_path(state))?;
+    let inst_servers = inst_dir.join("servers.dat");
+    if (settings.sync_servers_global || sync_servers) && inst_servers.exists() {
+        let shared_servers = shared_servers_path(state);
+        ensure_not_symlink(&inst_servers)?;
+        ensure_not_symlink(&shared_servers)?;
+        fs::copy(&inst_servers, &shared_servers)?;
     }
     Ok(updated)
 }
@@ -262,6 +291,7 @@ pub fn get_sync_status(state: &AppState, instance_id: &str) -> LResult<SyncStatu
 
 pub fn read_shared_options_text(state: &AppState) -> LResult<String> {
     let path = shared_options_path(state);
+    ensure_not_symlink(&path)?;
     if path.exists() {
         Ok(fs::read_to_string(path)?)
     } else {
@@ -271,13 +301,17 @@ pub fn read_shared_options_text(state: &AppState) -> LResult<String> {
 
 pub fn write_shared_options_text(state: &AppState, content: &str) -> LResult<()> {
     fs::create_dir_all(state.shared_dir())?;
-    fs::write(shared_options_path(state), content)?;
+    let path = shared_options_path(state);
+    ensure_not_symlink(&path)?;
+    fs::write(path, content)?;
     record_sync_timestamp(state);
     Ok(())
 }
 
 pub fn read_instance_options_text(state: &AppState, instance_slug: &str) -> LResult<String> {
-    let path = state.instance_dir(instance_slug).join("options.txt");
+    let safe_slug = validate_single_segment(instance_slug)?;
+    let path = state.instance_dir(safe_slug).join("options.txt");
+    ensure_not_symlink(&path)?;
     if path.exists() {
         Ok(fs::read_to_string(path)?)
     } else {

@@ -51,17 +51,25 @@ fn trigger_restart(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn trigger_rust_panic() {
-    let msg = "VFS: Manual Rust kernel panic test triggered from Dev Console";
-    if let Some(app) = PANIC_APP_HANDLE.get() {
-        let _ = app.emit(
-            "kernel-panic",
-            serde_json::json!({
-                "code": "ERR_RUST_PANIC",
-                "message": msg,
-                "source": "rust"
-            }),
-        );
+fn trigger_rust_panic() -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    {
+        let msg = "VFS: Manual Rust kernel panic test triggered from Dev Console";
+        if let Some(app) = PANIC_APP_HANDLE.get() {
+            let _ = app.emit(
+                "kernel-panic",
+                serde_json::json!({
+                    "code": "ERR_RUST_PANIC",
+                    "message": msg,
+                    "source": "rust"
+                }),
+            );
+        }
+        Ok(())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        Err("Rust panic test is disabled in release builds.".to_string())
     }
 }
 

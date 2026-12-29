@@ -1,4 +1,6 @@
-use crate::config::{sha1_hex, sha512_hex, AppState};
+use crate::config::{
+    sha1_hex, sha512_hex, validate_https_host, validate_single_segment, AppState,
+};
 use crate::error::{LResult, LauncherError};
 use crate::models::{ModOrigin, ModrinthHit, ModrinthSearchResult};
 use futures_util::StreamExt;
@@ -7,6 +9,25 @@ use std::fs;
 use std::path::Path;
 
 const MODRINTH_API: &str = "https://api.modrinth.com/v2";
+const MAX_MOD_FILE_BYTES: usize = 512 * 1024 * 1024;
+const ALLOWED_CONTENT_HOSTS: &[&str] = &[
+    "cdn.modrinth.com",
+    "cdn-raw.modrinth.com",
+    "github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "edge.forgecdn.net",
+    "mediafilez.forgecdn.net",
+];
+
+fn validate_project_id(id: &str) -> LResult<&str> {
+    let clean = validate_single_segment(id)?;
+    if clean.len() > 64 || !clean.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+        return Err(LauncherError::Message("Invalid Modrinth project ID.".to_string()));
+    }
+    Ok(clean)
+}
 
 pub async fn search_modrinth(
     state: &AppState,
@@ -134,14 +155,15 @@ fn install_mod_recursive<'a>(
     installed: &'a mut Vec<String>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = LResult<()>> + Send + 'a>> {
     Box::pin(async move {
-        if !visited.insert(project_id.to_string()) {
+        let safe_pid = validate_project_id(project_id)?;
+        if visited.len() >= 64 || !visited.insert(safe_pid.to_string()) {
             return Ok(());
         }
         let inst = crate::instance::get_instance(state, instance_id)?;
         let loaders_param = serde_json::to_string(&vec![inst.loader.as_str()])?;
         let versions_param = serde_json::to_string(&vec![inst.minecraft_version.as_str()])?;
         let url = format!(
-            "{MODRINTH_API}/project/{project_id}/version?loaders={}&game_versions={}",
+            "{MODRINTH_API}/project/{safe_pid}/version?loaders={}&game_versions={}",
             urlencoding::encode(&loaders_param),
             urlencoding::encode(&versions_param)
         );
@@ -166,7 +188,8 @@ fn install_mod_recursive<'a>(
             .or_else(|| files.first())
             .ok_or_else(|| LauncherError::Message("Could not select mod file.".to_string()))?;
 
-        let filename = primary.get("filename").and_then(|v| v.as_str()).unwrap_or("mod.jar").to_string();
+        let raw_filename = primary.get("filename").and_then(|v| v.as_str()).unwrap_or("mod.jar");
+        let filename = validate_single_segment(raw_filename)?.to_string();
         let dl_url = primary.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let size = primary.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
         let sha1 = primary.pointer("/hashes/sha1").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -183,7 +206,7 @@ fn install_mod_recursive<'a>(
                 target.mod_origins.insert(
                     filename.clone(),
                     ModOrigin {
-                        project_id: project_id.to_string(),
+                        project_id: safe_pid.to_string(),
                         version_id,
                         title: project_title.to_string(),
                         download_url: dl_url,
@@ -218,6 +241,7 @@ pub async fn install_modrinth_pack(
     project_id: &str,
     project_type: &str,
 ) -> LResult<String> {
+    let safe_pid = validate_project_id(project_id)?;
     let inst = crate::instance::get_instance(state, instance_id)?;
     let subdir = match project_type {
         "shader" | "shaderpack" => "shaderpacks",
@@ -227,7 +251,7 @@ pub async fn install_modrinth_pack(
 
     let versions_param = serde_json::to_string(&vec![inst.minecraft_version.as_str()])?;
     let url_ver = format!(
-        "{MODRINTH_API}/project/{project_id}/version?game_versions={}",
+        "{MODRINTH_API}/project/{safe_pid}/version?game_versions={}",
         urlencoding::encode(&versions_param)
     );
     let mut versions: Vec<serde_json::Value> = state
@@ -240,7 +264,7 @@ pub async fn install_modrinth_pack(
         .unwrap_or_default();
 
     if versions.is_empty() {
-        let url_all = format!("{MODRINTH_API}/project/{project_id}/version");
+        let url_all = format!("{MODRINTH_API}/project/{safe_pid}/version");
         versions = state.http.get(&url_all).send().await?.json().await?;
     }
 
@@ -258,11 +282,11 @@ pub async fn install_modrinth_pack(
         })
         .ok_or_else(|| LauncherError::Message("No downloadable file found in this version.".to_string()))?;
 
-    let filename = primary
+    let raw_filename = primary
         .get("filename")
         .and_then(|v| v.as_str())
-        .unwrap_or("pack.zip")
-        .to_string();
+        .unwrap_or("pack.zip");
+    let filename = validate_single_segment(raw_filename)?.to_string();
     let dl_url = primary.get("url").and_then(|v| v.as_str()).unwrap_or("");
     let sha1 = primary.pointer("/hashes/sha1").and_then(|v| v.as_str());
     let sha512 = primary.pointer("/hashes/sha512").and_then(|v| v.as_str());
@@ -278,7 +302,8 @@ pub async fn download_modrinth_modpack(
     state: &AppState,
     project_id: &str,
 ) -> LResult<std::path::PathBuf> {
-    let url = format!("{MODRINTH_API}/project/{project_id}/version");
+    let safe_pid = validate_project_id(project_id)?;
+    let url = format!("{MODRINTH_API}/project/{safe_pid}/version");
     let versions: Vec<serde_json::Value> = state.http.get(&url).send().await?.json().await?;
     let chosen = versions
         .first()
@@ -292,10 +317,11 @@ pub async fn download_modrinth_modpack(
                 .or_else(|| arr.first())
         })
         .ok_or_else(|| LauncherError::Message("Modpack file not found.".to_string()))?;
-    let filename = primary
+    let raw_filename = primary
         .get("filename")
         .and_then(|v| v.as_str())
         .unwrap_or("pack.mrpack");
+    let filename = validate_single_segment(raw_filename)?;
     let dl_url = primary.get("url").and_then(|v| v.as_str()).unwrap_or("");
     let sha1 = primary.pointer("/hashes/sha1").and_then(|v| v.as_str());
     let sha512 = primary.pointer("/hashes/sha512").and_then(|v| v.as_str());
@@ -311,30 +337,54 @@ pub async fn download_with_hashes(
     sha1: Option<&str>,
     sha512: Option<&str>,
 ) -> LResult<()> {
+    let parsed = validate_https_host(url, ALLOWED_CONTENT_HOSTS)?;
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
-    let res = client.get(url).send().await?;
+    let res = client.get(parsed).send().await?;
     if !res.status().is_success() {
         return Err(LauncherError::Message(format!(
             "Failed to download file ({url}): HTTP {}",
             res.status()
         )));
     }
+    if let Some(len) = res.content_length() {
+        if len as usize > MAX_MOD_FILE_BYTES {
+            return Err(LauncherError::Message("Downloaded file exceeds size limit.".to_string()));
+        }
+    }
     let mut data = Vec::new();
     let mut stream = res.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        data.extend_from_slice(&chunk?);
+        let b = chunk?;
+        if data.len().saturating_add(b.len()) > MAX_MOD_FILE_BYTES {
+            return Err(LauncherError::Message("Downloaded file exceeds size limit.".to_string()));
+        }
+        data.extend_from_slice(&b);
     }
-    if let Some(expected) = sha512 {
-        if !expected.is_empty() && !sha512_hex(&data).eq_ignore_ascii_case(expected) {
+    let sha512_clean = sha512.map(str::trim).filter(|s| !s.is_empty());
+    let sha1_clean = sha1.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(expected) = sha512_clean {
+        if !sha512_hex(&data).eq_ignore_ascii_case(expected) {
             return Err(LauncherError::Message("SHA-512 verification failed for downloaded file.".to_string()));
         }
-    } else if let Some(expected) = sha1 {
-        if !expected.is_empty() && !sha1_hex(&data).eq_ignore_ascii_case(expected) {
+    }
+    if let Some(expected) = sha1_clean {
+        if !sha1_hex(&data).eq_ignore_ascii_case(expected) {
             return Err(LauncherError::Message("SHA-1 verification failed for downloaded file.".to_string()));
         }
     }
-    fs::write(dest, data)?;
+    let fname = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = dest.with_file_name(format!(".{fname}.{}.part", uuid::Uuid::new_v4()));
+    fs::write(&tmp, &data)?;
+    if let Err(e) = fs::rename(&tmp, dest).or_else(|_| {
+        if dest.exists() {
+            let _ = fs::remove_file(dest);
+        }
+        fs::rename(&tmp, dest)
+    }) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(())
 }

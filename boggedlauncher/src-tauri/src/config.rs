@@ -686,11 +686,6 @@ pub fn sha1_hex(bytes: &[u8]) -> String {
     hex::encode(sha1::Sha1::digest(bytes))
 }
 
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::Digest;
-    hex::encode(sha2::Sha256::digest(bytes))
-}
-
 pub fn sha512_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
     hex::encode(sha2::Sha512::digest(bytes))
