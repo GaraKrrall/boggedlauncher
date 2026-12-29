@@ -1,15 +1,184 @@
-use crate::error::LResult;
+use crate::error::{LResult, LauncherError};
 use crate::models::{AppSettings, LauncherStore, SyncCategories};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::net::IpAddr;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use tokio::sync::broadcast;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_GITHUB_REPO: &str = "GaraKrrall/boggedlauncher";
 pub const USER_AGENT: &str = "BoggedStudios/BoggedLauncher/26.1.3";
+
+static FILE_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+pub fn is_blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6.to_ipv4_mapped().map(|v4| is_blocked_ip(IpAddr::V4(v4))).unwrap_or(false)
+        }
+    }
+}
+
+pub fn validate_public_https_url(url: &reqwest::Url) -> LResult<()> {
+    if url.scheme() != "https" {
+        return Err(LauncherError::Message("Only HTTPS URLs are allowed.".to_string()));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(LauncherError::Message("URLs with embedded credentials are not allowed.".to_string()));
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| LauncherError::Message("URL is missing a host.".to_string()))?;
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") || lower.ends_with(".internal") {
+        return Err(LauncherError::Message("Local network hosts are not allowed.".to_string()));
+    }
+    let stripped = lower.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = stripped.parse::<IpAddr>() {
+        if is_blocked_ip(ip) {
+            return Err(LauncherError::Message("Private or loopback IP addresses are not allowed.".to_string()));
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_https_host(raw: &str, allowed_hosts: &[&str]) -> LResult<reqwest::Url> {
+    let url = reqwest::Url::parse(raw.trim())
+        .map_err(|_| LauncherError::Message("Invalid URL.".to_string()))?;
+    validate_public_https_url(&url)?;
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let ok = allowed_hosts.iter().any(|allowed| {
+        let a = allowed.to_ascii_lowercase();
+        host == a || host.ends_with(&format!(".{a}"))
+    });
+    if !ok {
+        return Err(LauncherError::Message(format!("Host not allowed: {host}")));
+    }
+    Ok(url)
+}
+
+pub fn validate_single_segment(name: &str) -> LResult<&str> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.len() > 240
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed.chars().any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
+        return Err(LauncherError::Message("Invalid path segment.".to_string()));
+    }
+    Ok(trimmed)
+}
+
+pub fn safe_rel_join(base: &Path, rel: &str) -> LResult<PathBuf> {
+    let normalized = rel.replace('\\', "/");
+    if normalized.is_empty() || normalized.contains('\0') {
+        return Err(LauncherError::Message("Invalid relative path.".to_string()));
+    }
+    let mut out = base.to_path_buf();
+    let mut count = 0usize;
+    for comp in Path::new(&normalized).components() {
+        match comp {
+            Component::Normal(part) => {
+                let s = part
+                    .to_str()
+                    .ok_or_else(|| LauncherError::Message("Invalid UTF-8 path segment.".to_string()))?;
+                validate_single_segment(s)?;
+                out.push(s);
+                count += 1;
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(LauncherError::Message("Path traversal is not allowed.".to_string()));
+            }
+        }
+    }
+    if count == 0 {
+        return Err(LauncherError::Message("Empty relative path.".to_string()));
+    }
+    Ok(out)
+}
+
+pub fn validate_version_id(id: &str) -> LResult<&str> {
+    let trimmed = validate_single_segment(id)?;
+    if trimmed.len() > 128
+        || trimmed.contains("..")
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | ' '))
+    {
+        return Err(LauncherError::Message("Invalid version identifier.".to_string()));
+    }
+    Ok(trimmed)
+}
+
+pub fn validate_github_repo(repo: &str) -> LResult<&str> {
+    let trimmed = repo.trim();
+    let Some((owner, name)) = trimmed.split_once('/') else {
+        return Err(LauncherError::Message("Invalid GitHub repository format.".to_string()));
+    };
+    if owner.is_empty()
+        || name.is_empty()
+        || name.contains('/')
+        || owner == "."
+        || owner == ".."
+        || name == "."
+        || name == ".."
+        || !owner.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(LauncherError::Message("Invalid GitHub repository format.".to_string()));
+    }
+    Ok(trimmed)
+}
+
+pub fn validate_java_executable(path_str: &str) -> LResult<PathBuf> {
+    let trimmed = path_str.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(LauncherError::Message("Invalid Java executable path.".to_string()));
+    }
+    if trimmed.eq_ignore_ascii_case("java") || trimmed.eq_ignore_ascii_case("java.exe") {
+        return Ok(PathBuf::from(trimmed));
+    }
+    let path = PathBuf::from(trimmed);
+    let meta = fs::metadata(&path)
+        .map_err(|_| LauncherError::Message("Java executable does not exist.".to_string()))?;
+    if !meta.is_file() {
+        return Err(LauncherError::Message("Java path must point to a file.".to_string()));
+    }
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(fname.as_str(), "java" | "java.exe" | "javaw" | "javaw.exe") {
+        return Err(LauncherError::Message(
+            "Selected executable must be java, javaw, java.exe, or javaw.exe.".to_string(),
+        ));
+    }
+    Ok(path)
+}
 
 pub struct AppState {
     pub settings: Mutex<AppSettings>,
@@ -25,8 +194,18 @@ impl AppState {
         let settings = load_or_create_settings()?;
         ensure_dirs(&settings)?;
         let store = load_or_create_store(&settings)?;
+        let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("too many redirects");
+            }
+            if let Err(e) = validate_public_https_url(attempt.url()) {
+                return attempt.error(e.to_string());
+            }
+            attempt.follow()
+        });
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
+            .redirect(redirect_policy)
             .timeout(std::time::Duration::from_secs(120))
             .connect_timeout(std::time::Duration::from_secs(20))
             .build()?;
@@ -277,18 +456,22 @@ fn recover_missing_instances(settings: &AppSettings, store: &mut LauncherStore) 
         .collect();
     let mut changed = false;
     for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() || !ft.is_dir() {
             continue;
         }
+        let path = entry.path();
         let slug = entry.file_name().to_string_lossy().to_string();
-        if slug.is_empty() || slug.starts_with('.') || existing_slugs.contains(&slug.to_ascii_lowercase()) {
+        if slug.is_empty() || slug.starts_with('.') || validate_single_segment(&slug).is_err() || existing_slugs.contains(&slug.to_ascii_lowercase()) {
             continue;
         }
         let meta_file = path.join("instance.json");
         if meta_file.is_file() {
             if let Ok(raw) = fs::read_to_string(&meta_file) {
-                if let Ok(inst) = serde_json::from_str::<crate::models::InstanceConfig>(&raw) {
+                if let Ok(mut inst) = serde_json::from_str::<crate::models::InstanceConfig>(&raw) {
+                    inst.slug = slug.clone();
                     existing_slugs.insert(inst.slug.to_ascii_lowercase());
                     store.instances.push(inst);
                     changed = true;
@@ -394,18 +577,41 @@ fn load_or_create_store(settings: &AppSettings) -> LResult<LauncherStore> {
 }
 
 pub fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> LResult<()> {
+    let _guard = FILE_WRITE_LOCK.get_or_init(|| Mutex::new(())).lock();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("tmp");
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("data");
+    let tmp = path.with_file_name(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
     let data = serde_json::to_vec_pretty(value)?;
-    fs::write(&tmp, data)?;
-    fs::rename(&tmp, path).or_else(|_| {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(&data)?;
+        f.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(&tmp, data)?;
+    }
+    if let Err(e) = fs::rename(&tmp, path).or_else(|_| {
         if path.exists() {
             let _ = fs::remove_file(path);
         }
         fs::rename(&tmp, path)
-    })?;
+    }) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -460,11 +666,16 @@ pub fn folder_size(path: &Path) -> u64 {
     };
     let mut total = 0u64;
     for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            total += folder_size(&p);
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            total = total.saturating_add(folder_size(&entry.path()));
         } else if let Ok(meta) = entry.metadata() {
-            total += meta.len();
+            total = total.saturating_add(meta.len());
         }
     }
     total
@@ -518,24 +729,29 @@ pub fn open_path_in_os(path: &Path) -> LResult<()> {
 
 pub fn open_url_in_os(url: &str) -> LResult<()> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://")
-        || trimmed.starts_with("http://")
-        || trimmed.starts_with("minecraft://"))
+    if trimmed.is_empty()
+        || trimmed.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | '\n' | '\r'))
     {
-        return Err(crate::error::LauncherError::Message(
+        return Err(LauncherError::Message("Invalid URL.".to_string()));
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| LauncherError::Message("Invalid URL.".to_string()))?;
+    if !matches!(parsed.scheme(), "https" | "http" | "minecraft") {
+        return Err(LauncherError::Message(
             "Unsupported URL scheme.".to_string(),
         ));
     }
+    let safe_url = parsed.as_str();
     #[cfg(windows)]
     {
         let mut cmd = std::process::Command::new("rundll32.exe");
-        cmd.args(["url.dll,FileProtocolHandler", trimmed]);
+        cmd.args(["url.dll,FileProtocolHandler", safe_url]);
         apply_no_window(&mut cmd);
         cmd.spawn()?;
         return Ok(());
     }
     #[cfg(not(windows))]
     {
-        open::that(trimmed).map_err(|e| crate::error::LauncherError::Message(e.to_string()))
+        open::that(safe_url).map_err(|e| crate::error::LauncherError::Message(e.to_string()))
     }
 }

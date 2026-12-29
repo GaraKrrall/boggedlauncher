@@ -1,4 +1,7 @@
-use crate::config::{folder_size, unique_slug, AppState};
+use crate::config::{
+    folder_size, unique_slug, validate_java_executable, validate_single_segment,
+    validate_version_id, AppState,
+};
 use crate::error::{LResult, LauncherError};
 use crate::models::{
     InstalledMod, InstanceConfig, LoaderType, PackItem, ScreenshotItem, WorldItem,
@@ -22,6 +25,14 @@ pub fn create_instance(
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err(LauncherError::Message("Instance name cannot be empty.".to_string()));
+    }
+    if loader != LoaderType::Bedrock {
+        validate_version_id(&minecraft_version)?;
+    }
+    if let Some(ref lv) = loader_version {
+        if !lv.trim().is_empty() {
+            validate_version_id(lv)?;
+        }
     }
     let slug = unique_slug(&state.instances_dir(), trimmed);
     let inst_dir = state.instance_dir(&slug);
@@ -71,16 +82,64 @@ pub fn create_instance(
 }
 
 pub fn update_instance(state: &AppState, updated: InstanceConfig) -> LResult<InstanceConfig> {
+    let name_trimmed = updated.name.trim().to_string();
+    if name_trimmed.is_empty() {
+        return Err(LauncherError::Message("Instance name cannot be empty.".to_string()));
+    }
+    if let Some(ref lv) = updated.loader_version {
+        if !lv.trim().is_empty() {
+            validate_version_id(lv)?;
+        }
+    }
+    if let Some(ref jp) = updated.java_path {
+        if !jp.trim().is_empty() {
+            validate_java_executable(jp)?;
+        }
+    }
+    if let Some(ref icon_data) = updated.custom_icon_path {
+        let ok = icon_data.starts_with("data:image/png;base64,")
+            || icon_data.starts_with("data:image/jpeg;base64,")
+            || icon_data.starts_with("data:image/webp;base64,");
+        if !ok || icon_data.len() > 6 * 1024 * 1024 {
+            return Err(LauncherError::Message("Invalid custom icon data.".to_string()));
+        }
+    }
     let mut store = state.store.lock();
     let idx = store
         .instances
         .iter()
         .position(|i| i.id == updated.id)
         .ok_or_else(|| LauncherError::Message("Instance not found.".to_string()))?;
-    store.instances[idx] = updated.clone();
+    let existing = store.instances[idx].clone();
+    let merged = InstanceConfig {
+        id: existing.id,
+        slug: existing.slug,
+        name: name_trimmed,
+        description: updated.description,
+        minecraft_version: existing.minecraft_version,
+        loader: existing.loader,
+        loader_version: updated.loader_version.filter(|s| !s.trim().is_empty()),
+        icon: updated.icon,
+        custom_icon_path: updated.custom_icon_path,
+        created_at: existing.created_at,
+        last_played: existing.last_played,
+        play_time_secs: existing.play_time_secs,
+        ram_mb: updated.ram_mb.map(|v| v.clamp(512, 131072)),
+        min_ram_mb: updated.min_ram_mb.map(|v| v.clamp(256, 131072)),
+        jvm_args: updated.jvm_args.filter(|s| !s.trim().is_empty()),
+        java_path: updated.java_path.filter(|s| !s.trim().is_empty()),
+        width: updated.width.map(|v| v.clamp(320, 7680)),
+        height: updated.height.map(|v| v.clamp(240, 4320)),
+        fullscreen: updated.fullscreen,
+        sync_settings: updated.sync_settings,
+        sync_servers: updated.sync_servers,
+        prepared: existing.prepared,
+        mod_origins: existing.mod_origins,
+    };
+    store.instances[idx] = merged.clone();
     drop(store);
     state.save_store()?;
-    Ok(updated)
+    Ok(merged)
 }
 
 pub fn duplicate_instance(state: &AppState, instance_id: &str) -> LResult<InstanceConfig> {
@@ -117,9 +176,11 @@ pub fn delete_instance(state: &AppState, instance_id: &str) -> LResult<Option<St
         (item, store.active_instance_id.clone())
     };
     if let Some(inst) = removed.0 {
-        let dir = state.instance_dir(&inst.slug);
-        if dir.exists() {
-            let _ = fs::remove_dir_all(dir);
+        if validate_single_segment(&inst.slug).is_ok() {
+            let dir = state.instance_dir(&inst.slug);
+            if dir.exists() && !fs::symlink_metadata(&dir).map(|m| m.file_type().is_symlink()).unwrap_or(true) {
+                let _ = fs::remove_dir_all(dir);
+            }
         }
     }
     state.save_store()?;
@@ -180,29 +241,40 @@ pub fn list_installed_mods(state: &AppState, instance_id: &str) -> LResult<Vec<I
 }
 
 pub fn toggle_mod(state: &AppState, instance_id: &str, filename: &str) -> LResult<bool> {
+    let safe_name = validate_single_segment(filename)?;
+    if !(safe_name.ends_with(".jar") || safe_name.ends_with(".jar.disabled")) {
+        return Err(LauncherError::Message("Invalid mod filename.".to_string()));
+    }
     let inst = get_instance(state, instance_id)?;
     let mods_dir = state.instance_dir(&inst.slug).join("mods");
-    let src = mods_dir.join(filename);
-    if !src.exists() {
+    let src = mods_dir.join(safe_name);
+    if !src.exists() || fs::symlink_metadata(&src).map(|m| m.file_type().is_symlink()).unwrap_or(true) {
         return Err(LauncherError::Message("Mod file not found.".to_string()));
     }
-    let (dst, now_enabled) = if filename.ends_with(".disabled") {
-        (mods_dir.join(filename.trim_end_matches(".disabled")), true)
+    let (dst, now_enabled) = if safe_name.ends_with(".disabled") {
+        (mods_dir.join(safe_name.trim_end_matches(".disabled")), true)
     } else {
-        (mods_dir.join(format!("{filename}.disabled")), false)
+        (mods_dir.join(format!("{safe_name}.disabled")), false)
     };
     fs::rename(src, dst)?;
     Ok(now_enabled)
 }
 
 pub fn delete_mod(state: &AppState, instance_id: &str, filename: &str) -> LResult<()> {
+    let safe_name = validate_single_segment(filename)?;
+    if !(safe_name.ends_with(".jar") || safe_name.ends_with(".jar.disabled")) {
+        return Err(LauncherError::Message("Invalid mod filename.".to_string()));
+    }
     let inst = get_instance(state, instance_id)?;
     let mods_dir = state.instance_dir(&inst.slug).join("mods");
-    let target = mods_dir.join(filename);
+    let target = mods_dir.join(safe_name);
     if target.exists() {
+        if fs::symlink_metadata(&target).map(|m| m.file_type().is_symlink()).unwrap_or(true) {
+            return Err(LauncherError::Message("Refusing to delete symlinked file.".to_string()));
+        }
         fs::remove_file(target)?;
     }
-    let clean = filename.trim_end_matches(".disabled").to_string();
+    let clean = safe_name.trim_end_matches(".disabled").to_string();
     {
         let mut store = state.store.lock();
         if let Some(i) = store.instances.iter_mut().find(|i| i.id == instance_id) {
@@ -270,10 +342,17 @@ pub fn list_worlds(state: &AppState, instance_id: &str) -> LResult<Vec<WorldItem
 }
 
 pub fn delete_world(state: &AppState, instance_id: &str, folder: &str) -> LResult<()> {
+    let safe_folder = validate_single_segment(folder)?;
     let inst = get_instance(state, instance_id)?;
-    let target = state.instance_dir(&inst.slug).join("saves").join(folder);
-    if target.exists() && target.is_dir() {
-        fs::remove_dir_all(target)?;
+    let target = state.instance_dir(&inst.slug).join("saves").join(safe_folder);
+    if target.exists() {
+        let meta = fs::symlink_metadata(&target)?;
+        if meta.file_type().is_symlink() {
+            return Err(LauncherError::Message("Refusing to delete symlinked world folder.".to_string()));
+        }
+        if meta.is_dir() {
+            fs::remove_dir_all(target)?;
+        }
     }
     Ok(())
 }
@@ -327,6 +406,12 @@ pub fn list_screenshots(state: &AppState, instance_id: &str) -> LResult<Vec<Scre
         if !name.to_ascii_lowercase().ends_with(".png") {
             continue;
         }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.len() == 0 || meta.len() > 15 * 1024 * 1024 {
+            continue;
+        }
         let bytes = fs::read(&p).unwrap_or_default();
         if bytes.is_empty() {
             continue;
@@ -357,10 +442,13 @@ pub fn copy_dir_all(src: &Path, dst: &Path) -> LResult<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)?.flatten() {
         let ty = entry.file_type()?;
+        if ty.is_symlink() {
+            continue;
+        }
         let target = dst.join(entry.file_name());
         if ty.is_dir() {
             copy_dir_all(&entry.path(), &target)?;
-        } else {
+        } else if ty.is_file() {
             fs::copy(entry.path(), target)?;
         }
     }

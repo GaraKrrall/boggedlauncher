@@ -10,37 +10,46 @@ mod embedded_env {
 }
 
 fn read_dotenv_client_id() -> Option<String> {
+    #[cfg(not(debug_assertions))]
+    {
+        if let Some(cid) = embedded_env::embedded_ms_client_id() {
+            return Some(cid);
+        }
+    }
     if let Ok(v) = std::env::var("MS_CLIENT_ID").or_else(|_| std::env::var("BOGGED_MS_CLIENT_ID")) {
         let t = v.trim().trim_matches('"').trim_matches('\'').to_string();
         if !t.is_empty() {
             return Some(t);
         }
     }
-    let mut candidates = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(".env"));
-        if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join(".env"));
+    #[cfg(debug_assertions)]
+    {
+        let mut candidates = Vec::new();
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd.join(".env"));
+            if let Some(parent) = cwd.parent() {
+                candidates.push(parent.join(".env"));
+            }
         }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join(".env"));
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join(".env"));
+            }
         }
-    }
-    for path in candidates {
-        if let Ok(content) = std::fs::read_to_string(path) {
-            for line in content.lines() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                if let Some((k, v)) = line.split_once('=') {
-                    let key = k.trim();
-                    if key == "MS_CLIENT_ID" || key == "BOGGED_MS_CLIENT_ID" {
-                        let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
-                        if !val.is_empty() {
-                            return Some(val);
+        for path in candidates {
+            if let Ok(content) = std::fs::read_to_string(path) {
+                for line in content.lines() {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') {
+                        continue;
+                    }
+                    if let Some((k, v)) = line.split_once('=') {
+                        let key = k.trim();
+                        if key == "MS_CLIENT_ID" || key == "BOGGED_MS_CLIENT_ID" {
+                            let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
+                            if !val.is_empty() {
+                                return Some(val);
+                            }
                         }
                     }
                 }
@@ -79,16 +88,22 @@ pub async fn start_microsoft_device_code(state: &AppState) -> LResult<DeviceCode
     if let Some(err) = val.get("error_description").and_then(|v| v.as_str()) {
         return Err(LauncherError::Message(err.to_string()));
     }
+    let raw_uri = val
+        .get("verification_uri")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://www.microsoft.com/link");
+    let verification_uri = crate::config::validate_https_host(
+        raw_uri,
+        &["microsoft.com", "microsoftonline.com", "live.com"],
+    )
+    .map(|u| u.to_string())
+    .unwrap_or_else(|_| "https://www.microsoft.com/link".to_string());
     Ok(DeviceCodeResponse {
         device_code: val.get("device_code").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         user_code: val.get("user_code").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        verification_uri: val
-            .get("verification_uri")
-            .and_then(|v| v.as_str())
-            .unwrap_or("https://www.microsoft.com/link")
-            .to_string(),
-        expires_in: val.get("expires_in").and_then(|v| v.as_u64()).unwrap_or(900),
-        interval: val.get("interval").and_then(|v| v.as_u64()).unwrap_or(5),
+        verification_uri,
+        expires_in: val.get("expires_in").and_then(|v| v.as_u64()).unwrap_or(900).clamp(60, 3600),
+        interval: val.get("interval").and_then(|v| v.as_u64()).unwrap_or(5).clamp(3, 30),
         message: val.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string(),
     })
 }
@@ -105,7 +120,8 @@ pub async fn poll_microsoft_login(
 ) -> LResult<Account> {
     let client_id = require_client_id(state)?;
     let mut rx = state.auth_cancel.subscribe();
-    let deadline = Utc::now().timestamp() + expires_in as i64;
+    let clamped_expires = expires_in.clamp(60, 3600) as i64;
+    let deadline = Utc::now().timestamp().saturating_add(clamped_expires);
     let wait_secs = interval.clamp(3, 15);
 
     loop {
@@ -291,7 +307,11 @@ async fn exchange_ms_token_for_minecraft(
         .and_then(|v| v.as_str())
         .ok_or_else(|| LauncherError::Message("Failed to obtain Minecraft access token.".to_string()))?
         .to_string();
-    let expires_in = mc_json.get("expires_in").and_then(|v| v.as_i64()).unwrap_or(86400);
+    let expires_in = mc_json
+        .get("expires_in")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(86400)
+        .clamp(120, 86400 * 30);
 
     let ent_res = state
         .http
@@ -326,7 +346,7 @@ async fn exchange_ms_token_for_minecraft(
         .await?;
     if !prof_res.status().is_success() {
         return Err(LauncherError::Message(
-            "Minecraft profili alinamadi. Hesabinizda oyun ici isim secili olmali.".to_string(),
+            "Failed to fetch Minecraft profile. Make sure your account has a Java Edition profile name.".to_string(),
         ));
     }
     let profile: serde_json::Value = prof_res.json().await?;
@@ -334,7 +354,7 @@ async fn exchange_ms_token_for_minecraft(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| LauncherError::Message("Failed to obtain Minecraft UUID.".to_string()))?;
-    let formatted_uuid = if raw_id.len() == 32 {
+    let formatted_uuid = if raw_id.len() == 32 && raw_id.bytes().all(|b| b.is_ascii_hexdigit()) {
         format!(
             "{}-{}-{}-{}-{}",
             &raw_id[0..8],
@@ -343,8 +363,10 @@ async fn exchange_ms_token_for_minecraft(
             &raw_id[16..20],
             &raw_id[20..32]
         )
-    } else {
+    } else if Uuid::parse_str(raw_id).is_ok() {
         raw_id.to_string()
+    } else {
+        return Err(LauncherError::Message("Invalid Minecraft profile UUID.".to_string()));
     };
     let username = profile
         .get("name")
@@ -407,7 +429,7 @@ async fn exchange_ms_token_for_minecraft(
         access_token: mc_token,
         refresh_token: ms_refresh_token,
         xuid,
-        expires_at: Some(Utc::now().timestamp() + expires_in - 120),
+        expires_at: Some(Utc::now().timestamp().saturating_add(expires_in.saturating_sub(120))),
         skin_url,
         skin_variant,
         local_skin_path: None,

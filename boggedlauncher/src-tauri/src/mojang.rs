@@ -1,13 +1,21 @@
-use crate::config::{sha1_hex, AppState};
+use crate::config::{
+    safe_rel_join, sha1_hex, validate_https_host, validate_single_segment, validate_version_id,
+    AppState,
+};
 use crate::error::{LResult, LauncherError};
 use crate::models::{ProgressEvent, VersionSummary};
 use futures_util::StreamExt;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Semaphore;
+
+const MAX_DOWNLOAD_BYTES: usize = 512 * 1024 * 1024;
+const MAX_NATIVE_FILES: usize = 256;
+const MAX_NATIVE_UNCOMPRESSED: u64 = 128 * 1024 * 1024;
 
 pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
@@ -54,11 +62,12 @@ pub async fn fetch_version_manifest(state: &AppState) -> LResult<Vec<VersionSumm
 }
 
 pub async fn fetch_version_json(state: &AppState, version_id: &str) -> LResult<serde_json::Value> {
+    let safe_id = validate_version_id(version_id)?;
     let local = state
         .mc_root()
         .join("versions")
-        .join(version_id)
-        .join(format!("{version_id}.json"));
+        .join(safe_id)
+        .join(format!("{safe_id}.json"));
     if local.exists() {
         let raw = fs::read_to_string(&local)?;
         return Ok(serde_json::from_str(&raw)?);
@@ -66,8 +75,9 @@ pub async fn fetch_version_json(state: &AppState, version_id: &str) -> LResult<s
     let manifest = fetch_version_manifest(state).await?;
     let entry = manifest
         .into_iter()
-        .find(|v| v.id == version_id)
-        .ok_or_else(|| LauncherError::Message(format!("Minecraft version not found: {version_id}")))?;
+        .find(|v| v.id == safe_id)
+        .ok_or_else(|| LauncherError::Message(format!("Minecraft version not found: {safe_id}")))?;
+    validate_https_host(&entry.url, &["piston-meta.mojang.com", "launchermeta.mojang.com"])?;
     let raw = state.http.get(&entry.url).send().await?.text().await?;
     let parsed: serde_json::Value = serde_json::from_str(&raw)?;
     if let Some(parent) = local.parent() {
@@ -78,8 +88,12 @@ pub async fn fetch_version_json(state: &AppState, version_id: &str) -> LResult<s
 }
 
 pub fn remove_cached_version(state: &AppState, version_id: &str) -> LResult<()> {
-    let dir = state.mc_root().join("versions").join(version_id);
+    let safe_id = validate_version_id(version_id)?;
+    let dir = state.mc_root().join("versions").join(safe_id);
     if dir.exists() {
+        if fs::symlink_metadata(&dir).map(|m| m.file_type().is_symlink()).unwrap_or(true) {
+            return Err(LauncherError::Message("Refusing to remove symlinked version folder.".to_string()));
+        }
         fs::remove_dir_all(dir)?;
     }
     Ok(())
@@ -150,15 +164,24 @@ pub fn maven_coord_to_path(coord: &str) -> Option<String> {
         Some((m, e)) => (m, e),
         None => (coord, "jar"),
     };
-    let parts: Vec<&str> = main_part.split(':').collect();
-    if parts.len() < 3 {
+    if ext.is_empty() || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
         return None;
     }
+    let parts: Vec<&str> = main_part.split(':').collect();
+    if parts.len() < 3 || parts.len() > 4 {
+        return None;
+    }
+    if parts[0].is_empty()
+        || parts[0].split('.').any(|seg| validate_single_segment(seg).is_err())
+    {
+        return None;
+    }
+    let artifact = validate_single_segment(parts[1]).ok()?;
+    let version = validate_single_segment(parts[2]).ok()?;
     let group_path = parts[0].replace('.', "/");
-    let artifact = parts[1];
-    let version = parts[2];
     let filename = if parts.len() >= 4 {
-        format!("{artifact}-{version}-{}.{ext}", parts[3])
+        let classifier = validate_single_segment(parts[3]).ok()?;
+        format!("{artifact}-{version}-{classifier}.{ext}")
     } else {
         format!("{artifact}-{version}.{ext}")
     };
@@ -195,16 +218,30 @@ pub async fn download_file_verified(
         fs::create_dir_all(parent)?;
     }
 
+    let parsed_url = reqwest::Url::parse(url.trim())
+        .map_err(|_| LauncherError::Message(format!("Invalid download URL: {url}")))?;
+    crate::config::validate_public_https_url(&parsed_url)?;
+
     let mut last_err = String::new();
     for _ in 0..3 {
-        match client.get(url).send().await {
+        match client.get(parsed_url.clone()).send().await {
             Ok(res) if res.status().is_success() => {
+                if let Some(len) = res.content_length() {
+                    if len as usize > MAX_DOWNLOAD_BYTES {
+                        return Err(LauncherError::Message("Download exceeds size limit.".to_string()));
+                    }
+                }
                 let mut data = Vec::new();
                 let mut stream = res.bytes_stream();
                 let mut read_ok = true;
                 while let Some(chunk) = stream.next().await {
                     match chunk {
-                        Ok(b) => data.extend_from_slice(&b),
+                        Ok(b) => {
+                            if data.len().saturating_add(b.len()) > MAX_DOWNLOAD_BYTES {
+                                return Err(LauncherError::Message("Download exceeds size limit.".to_string()));
+                            }
+                            data.extend_from_slice(&b);
+                        }
                         Err(e) => {
                             last_err = e.to_string();
                             read_ok = false;
@@ -215,21 +252,25 @@ pub async fn download_file_verified(
                 if !read_ok {
                     continue;
                 }
-                if let Some(expected) = expected_sha1 {
+                if let Some(expected) = expected_sha1.filter(|s| !s.trim().is_empty()) {
                     let actual = sha1_hex(&data);
-                    if !actual.eq_ignore_ascii_case(expected) {
-                        last_err = format!("SHA-1 uyusmazligi: {url}");
+                    if !actual.eq_ignore_ascii_case(expected.trim()) {
+                        last_err = format!("SHA-1 mismatch: {url}");
                         continue;
                     }
                 }
-                let tmp = dest.with_extension("part");
+                let fname = dest.file_name().and_then(|n| n.to_str()).unwrap_or("dl");
+                let tmp = dest.with_file_name(format!(".{fname}.{}.part", uuid::Uuid::new_v4()));
                 fs::write(&tmp, &data)?;
-                let _ = fs::rename(&tmp, dest).or_else(|_| {
+                if let Err(e) = fs::rename(&tmp, dest).or_else(|_| {
                     if dest.exists() {
                         let _ = fs::remove_file(dest);
                     }
                     fs::rename(&tmp, dest)
-                });
+                }) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e.into());
+                }
                 return Ok(());
             }
             Ok(res) => last_err = format!("HTTP {} ({url})", res.status()),
@@ -299,9 +340,16 @@ pub async fn download_batch(
 pub fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> LResult<()> {
     let file = fs::File::open(jar_path)?;
     let mut archive = zip::ZipArchive::new(file)?;
+    if archive.len() > MAX_NATIVE_FILES {
+        return Err(LauncherError::Message("Native archive exceeds entry limit.".to_string()));
+    }
     fs::create_dir_all(natives_dir)?;
+    let mut total_bytes: u64 = 0;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
+        let entry = archive.by_index(i)?;
+        if entry.unix_mode().map(|m| (m & 0o170000) == 0o120000).unwrap_or(false) {
+            continue;
+        }
         let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
             continue;
         };
@@ -309,12 +357,18 @@ pub fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> LResult<()> {
         if rel_str.starts_with("META-INF") || entry.is_dir() {
             continue;
         }
-        let target = natives_dir.join(rel);
+        let target = safe_rel_join(natives_dir, &rel_str)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
         let mut out = fs::File::create(target)?;
-        std::io::copy(&mut entry, &mut out)?;
+        let remaining = MAX_NATIVE_UNCOMPRESSED.saturating_sub(total_bytes);
+        let mut limited = entry.take(remaining.saturating_add(1));
+        let copied = std::io::copy(&mut limited, &mut out)?;
+        total_bytes = total_bytes.saturating_add(copied);
+        if total_bytes > MAX_NATIVE_UNCOMPRESSED {
+            return Err(LauncherError::Message("Native archive exceeds uncompressed size limit.".to_string()));
+        }
     }
     Ok(())
 }

@@ -1,4 +1,6 @@
-use crate::config::{apply_no_window, AppState};
+use crate::config::{
+    apply_no_window, safe_rel_join, validate_https_host, validate_single_segment, AppState,
+};
 use crate::error::{LResult, LauncherError};
 use crate::models::{JavaRuntimeStatus, ProgressEvent};
 use crate::mojang::{download_batch, DownloadTask};
@@ -92,7 +94,14 @@ pub async fn ensure_java_runtime(
     major_version: u32,
     instance_id: Option<String>,
 ) -> LResult<PathBuf> {
-    let target_dir = state.runtimes_dir().join(component);
+    let safe_component = validate_single_segment(component)?;
+    if !safe_component
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(LauncherError::Message("Invalid Java runtime component name.".to_string()));
+    }
+    let target_dir = state.runtimes_dir().join(safe_component);
     if let Some(existing) = java_executable_in_dir(&target_dir) {
         return Ok(existing);
     }
@@ -130,6 +139,7 @@ pub async fn ensure_java_runtime(
         .and_then(|e| e.pointer("/manifest/url"))
         .and_then(|v| v.as_str())
         .ok_or_else(|| LauncherError::Message("Could not get Java download URL.".to_string()))?;
+    validate_https_host(manifest_url, &["piston-meta.mojang.com", "launchermeta.mojang.com"])?;
 
     let files_json: serde_json::Value = state.http.get(manifest_url).send().await?.json().await?;
     let files_map = files_json
@@ -142,7 +152,7 @@ pub async fn ensure_java_runtime(
 
     for (rel, info) in files_map {
         let kind = info.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let dest = target_dir.join(rel);
+        let dest = safe_rel_join(&target_dir, rel)?;
         if kind == "directory" {
             fs::create_dir_all(&dest)?;
         } else if kind == "file" {
@@ -150,6 +160,10 @@ pub async fn ensure_java_runtime(
                 continue;
             };
             let url = raw.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            validate_https_host(
+                &url,
+                &["piston-data.mojang.com", "launcher.mojang.com", "libraries.minecraft.net"],
+            )?;
             let sha1 = raw.get("sha1").and_then(|v| v.as_str()).map(|s| s.to_string());
             let size = raw.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
             if info.get("executable").and_then(|v| v.as_bool()).unwrap_or(false) {

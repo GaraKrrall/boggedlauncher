@@ -45,7 +45,7 @@ pub fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
     };
 
     let store = {
-        state.store.lock().clone()
+        state.store.lock().redacted_for_ipc()
     };
 
     let data_dir = settings.data_dir.clone();
@@ -71,8 +71,21 @@ pub fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
 }
 
 #[tauri::command]
-pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> LResult<AppSettings> {
-    *state.settings.lock() = settings.clone();
+pub fn save_settings(state: State<'_, AppState>, mut settings: AppSettings) -> LResult<AppSettings> {
+    crate::config::validate_github_repo(&settings.github_repo)?;
+    if !settings.java_path.trim().is_empty() {
+        crate::config::validate_java_executable(&settings.java_path)?;
+    }
+    settings.concurrent_downloads = settings.concurrent_downloads.clamp(1, 16);
+    settings.min_ram_mb = settings.min_ram_mb.clamp(256, 131072);
+    settings.max_ram_mb = settings.max_ram_mb.clamp(512, 131072).max(settings.min_ram_mb);
+    settings.window_width = settings.window_width.clamp(320, 7680);
+    settings.window_height = settings.window_height.clamp(240, 4320);
+    {
+        let mut guard = state.settings.lock();
+        settings.data_dir = guard.data_dir.clone();
+        *guard = settings.clone();
+    }
     state.save_settings()?;
     Ok(settings)
 }
@@ -89,7 +102,9 @@ pub async fn poll_ms_login(
     interval: u64,
     expires_in: u64,
 ) -> LResult<Account> {
-    crate::auth::poll_microsoft_login(&state, &device_code, interval, expires_in).await
+    Ok(crate::auth::poll_microsoft_login(&state, &device_code, interval, expires_in)
+        .await?
+        .redacted())
 }
 
 #[tauri::command]
@@ -99,12 +114,12 @@ pub fn cancel_ms_login(state: State<'_, AppState>) {
 
 #[tauri::command]
 pub async fn refresh_account(state: State<'_, AppState>, account_id: String) -> LResult<Account> {
-    crate::auth::refresh_account(&state, &account_id).await
+    Ok(crate::auth::refresh_account(&state, &account_id).await?.redacted())
 }
 
 #[tauri::command]
 pub fn select_account(state: State<'_, AppState>, account_id: String) -> LResult<Account> {
-    crate::auth::select_account(&state, &account_id)
+    Ok(crate::auth::select_account(&state, &account_id)?.redacted())
 }
 
 #[tauri::command]
@@ -220,10 +235,11 @@ pub async fn get_mod_sha1_map(
             .flatten()
             .flatten()
             .filter_map(|entry| {
-                let path = entry.path();
-                if !path.is_file() {
+                let ft = entry.file_type().ok()?;
+                if ft.is_symlink() || !ft.is_file() {
                     return None;
                 }
+                let path = entry.path();
                 let filename = entry.file_name().to_string_lossy().to_string();
                 if filename.ends_with(".jar") || filename.ends_with(".jar.disabled") {
                     Some((filename, path))
@@ -323,10 +339,13 @@ pub async fn get_pack_sha1_map(
         ] {
             let dir = root.join(dir_name);
             for entry in std::fs::read_dir(&dir).ok().into_iter().flatten().flatten() {
-                let path = entry.path();
-                if !path.is_file() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() || !ft.is_file() {
                     continue;
                 }
+                let path = entry.path();
                 let filename = entry.file_name().to_string_lossy().to_string();
                 if filename.ends_with(".txt") {
                     continue;
@@ -421,16 +440,18 @@ pub async fn pick_instance_icon(
     let Some(path) = picked else {
         return Ok(None);
     };
+    let meta = std::fs::metadata(&path)?;
+    if meta.len() > 4 * 1024 * 1024 {
+        return Err(LauncherError::Message("Icon file exceeds 4 MB limit.".to_string()));
+    }
     let bytes = std::fs::read(&path)?;
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("png")
-        .to_ascii_lowercase();
-    let mime = match ext.as_str() {
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        _ => "image/png",
+    let fmt = image::guess_format(&bytes)
+        .map_err(|_| LauncherError::Message("Selected file is not a valid image.".to_string()))?;
+    let mime = match fmt {
+        image::ImageFormat::Jpeg => "image/jpeg",
+        image::ImageFormat::WebP => "image/webp",
+        image::ImageFormat::Png => "image/png",
+        _ => return Err(LauncherError::Message("Only PNG, JPEG, and WebP icons are supported.".to_string())),
     };
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
@@ -637,7 +658,9 @@ pub fn delete_skin(state: State<'_, AppState>, skin_id: String) -> LResult<()> {
 
 #[tauri::command]
 pub async fn apply_skin(state: State<'_, AppState>, skin_id: String, variant: String) -> LResult<Account> {
-    crate::skin::apply_skin_for_active(&state, &skin_id, &variant).await
+    Ok(crate::skin::apply_skin_for_active(&state, &skin_id, &variant)
+        .await?
+        .redacted())
 }
 
 #[tauri::command]
@@ -666,7 +689,9 @@ pub async fn set_active_cape(
     cape_id: Option<String>,
     is_local: bool,
 ) -> LResult<Account> {
-    crate::skin::set_active_cape(&state, cape_id, is_local).await
+    Ok(crate::skin::set_active_cape(&state, cape_id, is_local)
+        .await?
+        .redacted())
 }
 
 #[tauri::command]
@@ -728,18 +753,10 @@ pub async fn pick_java_executable() -> LResult<Option<String>> {
 pub fn open_instance_folder(state: State<'_, AppState>, instance_id: String, subfolder: Option<String>) -> LResult<()> {
     let inst = crate::instance::get_instance(&state, &instance_id)?;
     let base = state.instance_dir(&inst.slug);
-    let mut path = base.clone();
-    if let Some(sub) = subfolder {
-        let sub_path = std::path::Path::new(&sub);
-        if sub_path.is_absolute()
-            || sub_path
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))
-        {
-            return Err(LauncherError::Message("Invalid subfolder path.".to_string()));
-        }
-        path = path.join(sub_path);
-    }
+    let path = match subfolder {
+        Some(sub) if !sub.trim().is_empty() => crate::config::safe_rel_join(&base, &sub)?,
+        _ => base,
+    };
     std::fs::create_dir_all(&path)?;
     crate::config::open_path_in_os(&path)
 }
@@ -747,8 +764,10 @@ pub fn open_instance_folder(state: State<'_, AppState>, instance_id: String, sub
 #[tauri::command]
 pub fn open_external_url(url: String) -> LResult<()> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| LauncherError::Message("Invalid URL.".to_string()))?;
+    if !matches!(parsed.scheme(), "https" | "http") {
         return Err(LauncherError::Message("Only http and https URLs are allowed.".to_string()));
     }
-    crate::config::open_url_in_os(trimmed)
+    crate::config::open_url_in_os(parsed.as_str())
 }
