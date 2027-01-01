@@ -1,4 +1,4 @@
-name: Build & Release (Windows)
+name: Build & Release (Windows & Linux)
 
 on:
   push:
@@ -84,4 +84,86 @@ jobs:
             boggedlauncher/target/release/bundle/msi/*.msi
             boggedlauncher/target/release/bogged-launcher.exe
             boggedlauncher/target/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: boggedlauncher
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install Tauri CLI
+        working-directory: ./boggedlauncher
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Verify Microsoft OAuth Client ID secret
+        env:
+          MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
+          BOGGED_MS_CLIENT_ID: ${{ secrets.BOGGED_MS_CLIENT_ID }}
+        run: |
+          if [ -z "$MS_CLIENT_ID" ] && [ -z "$BOGGED_MS_CLIENT_ID" ]; then
+            echo "MS_CLIENT_ID repository secret is not configured."
+            exit 1
+          fi
+
+      - name: Build Tauri app
+        working-directory: ./boggedlauncher
+        env:
+          MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
+          BOGGED_MS_CLIENT_ID: ${{ secrets.BOGGED_MS_CLIENT_ID }}
+        run: cargo tauri build
+
+      - name: Generate SHA256SUMS-linux.txt
+        run: |
+          cd boggedlauncher/target/release
+          files=$(ls bundle/appimage/*.AppImage bundle/deb/*.deb bundle/rpm/*.rpm 2>/dev/null || true)
+          if [ -z "$files" ]; then
+            echo "No Linux release artifacts found to hash."
+            exit 1
+          fi
+          sha256sum $files > SHA256SUMS-linux.txt
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bogged-launcher-linux
+          path: |
+            boggedlauncher/target/release/bundle/appimage/*.AppImage
+            boggedlauncher/target/release/bundle/deb/*.deb
+            boggedlauncher/target/release/bundle/rpm/*.rpm
+            boggedlauncher/target/release/SHA256SUMS-linux.txt
           if-no-files-found: error
